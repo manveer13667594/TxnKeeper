@@ -37,6 +37,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.snapshotFlow
+import kotlinx.coroutines.flow.drop
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.mapSaver
@@ -446,7 +447,10 @@ fun AddTransactionScreen(
     // The Next key on the keyboard goes title -> amount -> description
     val amountFocus = remember { FocusRequester() }
     val descriptionFocus = remember { FocusRequester() }
-    var error by remember { mutableStateOf<String?>(null) }
+    // A missing title or amount is said right under its own field, where the person is looking
+    var titleError by remember { mutableStateOf<String?>(null) }
+    var amountError by remember { mutableStateOf<String?>(null) }
+    var itemsError by remember { mutableStateOf<String?>(null) }
     var payMenuOpen by remember { mutableStateOf(false) }
     var accountMenuOpen by remember { mutableStateOf(false) }
     var datePickerOpen by remember { mutableStateOf(false) }
@@ -678,13 +682,16 @@ fun AddTransactionScreen(
                         ) {
                             ManuTextField(
                                 value = form.title,
-                                onValueChange = { form.title = it },
+                                onValueChange = { form.title = it; titleError = null },
                                 modifier = Modifier
                                     .focusRequester(titleFocus)
                                     .focusProperties { next = if (form.items.isNotEmpty() && !form.inBatch) descriptionFocus else amountFocus },
                                 placeholder = { Text("Transaction title") },
                                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
                             )
+                            titleError?.let {
+                                Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                            }
 
                             // Other guesses for what the photographed product is: tap one to use it
                             val titleChips = form.titleSuggestions.filter { !it.equals(form.title.trim(), ignoreCase = true) }
@@ -705,61 +712,82 @@ fun AddTransactionScreen(
                                 }
                             }
 
+                            // What happens when an image is attached (also used by the button beside Expense | Income)
+                            val onImagePicked: (String) -> Unit = { name ->
+                                val old = form.imageFile
+                                form.imageFile = name
+                                form.includeImage = true
+                                form.scanned = null
+                                if (old != null) ReceiptStore.delete(context, old)
+                                if (form.fillFromImage) readImage(name)
+                            }
+                            // "Add items" and "Attach image" sit beside the amount and the type switch.
+                            // Neither is for the entries of a voice recording, and a bill has its own lines.
+                            val plainEntry = !form.inBatch && form.items.isEmpty()
+
                             if (!form.inBatch && form.items.isNotEmpty()) {
                                 // A bill: the lines decide the amount
-                                ItemsEditor(items = form.items, onChange = { form.items = it })
-                                TypeToggle(form.type, { form.type = it }, Modifier.fillMaxWidth())
+                                ItemsEditor(items = form.items, onChange = { form.items = it; itemsError = null })
+                                itemsError?.let {
+                                    Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                                }
                             } else {
-                                // The amount with Expense | Income beside it
+                                // Amount, with "Add items" beside it
                                 Row(
                                     horizontalArrangement = Arrangement.spacedBy(ManuDesignSystem.spacing.sm),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     ManuTextField(
                                         value = form.amount,
-                                        onValueChange = { form.amount = it },
+                                        onValueChange = { form.amount = it; amountError = null },
                                         modifier = Modifier
                                             .weight(1f)
                                             .focusRequester(amountFocus)
                                             .focusProperties { next = descriptionFocus },
-                                        placeholder = { Text("Amount") },
+                                        placeholder = { Text("Amount", maxLines = 1, softWrap = false) },
                                         leadingContent = {
                                             Text("₹", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                                         },
-                                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Next)
+                                        // The description is optional, so the amount ends with Done (keyboard closes)
+                                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Done)
                                     )
-                                    TypeToggle(form.type, { form.type = it }, Modifier.width(156.dp))
+                                    if (plainEntry) AddItemsLink(onClick = { form.items = listOf(ItemDraft()) })
+                                }
+                                amountError?.let {
+                                    Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
                                 }
                             }
 
-                            // "Add items" and "Attach image" share a row; an attached image shows right under it.
-                            // Neither is for the entries of a voice recording.
+                            // Expense | Income (red or green), with "Attach image" beside it
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(ManuDesignSystem.spacing.sm),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                TypeToggle(form.type, { form.type = it }, Modifier.weight(1f))
+                                if (plainEntry && form.imageFile == null) AttachImagePill(onPicked = onImagePicked)
+                            }
+
                             if (!form.inBatch) {
-                                val onImagePicked: (String) -> Unit = { name ->
-                                    val old = form.imageFile
-                                    form.imageFile = name
-                                    form.includeImage = true
-                                    form.scanned = null
-                                    if (old != null) ReceiptStore.delete(context, old)
-                                    if (form.fillFromImage) readImage(name)
-                                }
-                                if (form.items.isEmpty() || form.imageFile == null) {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        if (form.items.isEmpty()) {
-                                            AddItemsLink(onClick = { form.items = listOf(ItemDraft()) })
-                                        }
+                                // A bill with no image yet: the button has no room beside the switch, so it is here
+                                if (form.items.isNotEmpty() && form.imageFile == null) {
+                                    Row(modifier = Modifier.fillMaxWidth()) {
                                         Spacer(Modifier.weight(1f))
-                                        if (form.imageFile == null) AttachImagePill(onPicked = onImagePicked)
+                                        AttachImagePill(onPicked = onImagePicked)
                                     }
                                 }
                                 ReceiptImageField(
                                     imageFile = form.imageFile,
                                     include = form.includeImage,
                                     onIncludeChange = { form.includeImage = it },
-                                    excludedWarning = "This image won't be saved. It is deleted when you save.",
+                                    excludedWarning = "This image won't be saved.",
+                                    onRemove = {
+                                        form.imageFile?.let { ReceiptStore.delete(context, it) }
+                                        // What the image filled in goes too (what you typed over it stays)
+                                        form.clearScanFill()
+                                        form.imageFile = null
+                                        form.includeImage = true
+                                        form.scanned = null
+                                    },
                                     fill = form.fillFromImage,
                                     onFillChange = { on ->
                                         form.fillFromImage = on
@@ -854,7 +882,6 @@ fun AddTransactionScreen(
                             fun submit(stay: Boolean) {
                                 // Unmarked entry in a batch: nothing to save, "Save & next" just skips it
                                 if (form.inBatch && !form.include && stay) {
-                                    error = null
                                     focusManager.clearFocus()
                                     if (!form.skipCurrentInBatch()) form.reset()
                                     return
@@ -865,10 +892,19 @@ fun AddTransactionScreen(
                                         e.title.isNotBlank() && v != null && v > 0
                                     }
                                     if (badNumber != null) {
-                                        error = "Entry $badNumber: enter a valid title and amount."
+                                        // The bad entry is now on screen: say what is wrong under its own fields
+                                        val v = parsePaise(form.amount.replace(",", "").trim())
+                                        titleError = if (form.title.isBlank()) "Entry $badNumber: enter a title." else null
+                                        amountError = if (v == null || v <= 0) "Entry $badNumber: enter a valid amount." else null
+                                        try {
+                                            (if (titleError != null) titleFocus else amountFocus).requestFocus()
+                                        } catch (e: Exception) {
+                                            // Not on screen: the message under the field still says it
+                                        }
                                         return
                                     }
-                                    error = null
+                                    titleError = null
+                                    amountError = null
                                     focusManager.clearFocus()
                                     val marked = form.markedEntries()
                                     // A tag deleted while this page was open is dropped here
@@ -880,7 +916,7 @@ fun AddTransactionScreen(
                                     return
                                 }
                                 if (!form.inBatch && form.items.isNotEmpty() && !form.items.hasValidItems()) {
-                                    error = "Add a price to at least one item, or remove the items."
+                                    itemsError = "Add a price to at least one item, or remove the items."
                                     return
                                 }
                                 // With bill items the total of the lines is the amount
@@ -888,9 +924,18 @@ fun AddTransactionScreen(
                                 val value = if (billed) form.items.validTotalPaise()
                                 else parsePaise(form.amount.replace(",", "").trim())
                                 if (form.title.isBlank() || value == null || value <= 0) {
-                                    error = "Enter a valid title and amount."
+                                    titleError = if (form.title.isBlank()) "Enter a title." else null
+                                    amountError = if (value == null || value <= 0) "Enter a valid amount." else null
+                                    // Take the person to the first field that needs fixing
+                                    try {
+                                        (if (titleError != null) titleFocus else amountFocus).requestFocus()
+                                    } catch (e: Exception) {
+                                        // Not on screen: the message under the field still says it
+                                    }
                                 } else {
-                                    error = null
+                                    titleError = null
+                                    amountError = null
+                                    itemsError = null
                                     focusManager.clearFocus()
                                     // A tag deleted while this page was open is dropped here
                                     val liveTagIds = tags.map { it.id }.toSet()
@@ -926,9 +971,6 @@ fun AddTransactionScreen(
                                 }
                             }
 
-                            error?.let {
-                                Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
-                            }
                         }
                     }
 
@@ -946,8 +988,25 @@ fun AddTransactionScreen(
                 // scrolling down, so they never sit on top of fields or buttons
                 var fabsVisible by remember { mutableStateOf(true) }
                 FabAutoHide(position = { scrollState.value }, onVisible = { fabsVisible = it })
+                // Starting to type means the mic and camera are not wanted: they hide then (not when the
+                // keyboard merely opens) and come back once the keyboard is closed
+                val keyboardInsets = androidx.compose.foundation.layout.WindowInsets.ime
+                val keyboardDensity = androidx.compose.ui.platform.LocalDensity.current
+                val keyboardOpen by remember(keyboardInsets, keyboardDensity) {
+                    androidx.compose.runtime.derivedStateOf { keyboardInsets.getBottom(keyboardDensity) > 0 }
+                }
+                var typing by remember { mutableStateOf(false) }
+                LaunchedEffect(keyboardOpen) { if (!keyboardOpen) typing = false }
+                LaunchedEffect(form) {
+                    snapshotFlow { Triple(form.title, form.amount, form.description) }
+                        .drop(1)
+                        .collect { (title, amount, description) ->
+                            // Hidden while something is typed; clearing everything brings the buttons back
+                            if (keyboardOpen) typing = title.isNotEmpty() || amount.isNotEmpty() || description.isNotEmpty()
+                        }
+                }
                 AnimatedVisibility(
-                    visible = fabsVisible && !showTour,
+                    visible = fabsVisible && !showTour && !typing,
                     enter = fadeIn() + scaleIn(),
                     exit = fadeOut() + scaleOut(),
                     modifier = Modifier.align(Alignment.BottomEnd)
@@ -1027,12 +1086,16 @@ fun AddTransactionScreen(
         )
     }
 
-    // "+ New tag": saved, then switched on for this transaction right away
+    // "+ Add tag": pick or search a tag, or make a new one; it is switched on for this transaction right away
     if (addTagOpen) {
-        TagDialog(
-            initial = null,
-            takenNames = tags.map { it.name.lowercase() }.toSet(),
-            onSave = { name, colorIndex ->
+        TagSearchDialog(
+            tags = tags,
+            inUse = form.tagIds,
+            onPick = { id ->
+                form.tagIds = form.tagIds + id
+                addTagOpen = false
+            },
+            onCreate = { name, colorIndex ->
                 onAddTag(name, colorIndex) { id -> form.tagIds = form.tagIds + id }
                 addTagOpen = false
             },

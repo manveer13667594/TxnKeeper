@@ -79,6 +79,7 @@ import com.manu.txnkeeper.widget.QuickActionsWidgetReceiver
 import com.manu.txnkeeper.widget.SearchBarWidgetReceiver
 import kotlinx.coroutines.launch
 import com.manu.manudesignsystem.components.ManuCard
+import com.manu.txnkeeper.ads.RemoveAdsCard
 import com.manu.manudesignsystem.components.ManuChip
 import com.manu.manudesignsystem.components.ManuDialog
 import com.manu.manudesignsystem.components.ManuOutlineButton
@@ -101,8 +102,12 @@ private enum class SettingsPage(val title: String) {
     DEFAULTS("Defaults"),
     WIDGETS("Home screen widgets"),
     DATA("Export & import"),
-    DELETE("Delete data")
+    DELETE("Delete data"),
+    REMOVE_ADS("Remove ads")
 }
+
+/** Where Settings opens. From any start other than [LIST], Back closes it again. */
+enum class SettingsStart { LIST, EXPORT_IMPORT, REMOVE_ADS }
 
 /**
  * Full-screen Settings page (opened from the three-dot menu on the home screen).
@@ -120,9 +125,15 @@ fun SettingsScreen(
     onOpenAbout: () -> Unit,
     onShowTutorial: () -> Unit,
     onClose: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    startWith: SettingsStart = SettingsStart.LIST
 ) {
-    var page by rememberSaveable { mutableStateOf(SettingsPage.MAIN) }
+    val firstPage = when (startWith) {
+        SettingsStart.LIST -> SettingsPage.MAIN
+        SettingsStart.EXPORT_IMPORT -> SettingsPage.DATA
+        SettingsStart.REMOVE_ADS -> SettingsPage.REMOVE_ADS
+    }
+    var page by rememberSaveable(firstPage) { mutableStateOf(firstPage) }
     // For the "Defaults" page: the account to pick from (updates by itself when accounts change)
     val accounts by remember(database) { database.transactionDao().observeAccounts() }
         .collectAsState(initial = emptyList<AccountSummary>())
@@ -147,7 +158,8 @@ fun SettingsScreen(
     var deletingTag by remember { mutableStateOf<TagEntity?>(null) }
 
     // Back from a sub-page returns to the list; from the list it closes Settings (handled by the app)
-    BackHandler(enabled = page != SettingsPage.MAIN) { page = SettingsPage.MAIN }
+    // (a page opened straight from the home screen closes back to it)
+    BackHandler(enabled = page != SettingsPage.MAIN && page != firstPage) { page = SettingsPage.MAIN }
 
     // Opening a page from the list slides it in over the list, and Back slides it away again, the
     // same way every other screen of the app opens and closes (see ScreenTransitions.kt)
@@ -167,7 +179,7 @@ fun SettingsScreen(
                     modifier = Modifier.padding(horizontal = 20.dp),
                     navigationIcon = Icons.AutoMirrored.Filled.ArrowBack,
                     onNavigationClick = {
-                        if (shown == SettingsPage.MAIN) onClose() else page = SettingsPage.MAIN
+                        if (shown == SettingsPage.MAIN || shown == firstPage) onClose() else page = SettingsPage.MAIN
                     }
                 )
             }
@@ -215,12 +227,20 @@ fun SettingsScreen(
 
                     SettingsPage.DATA -> SettingsCard {
                         Column(modifier = Modifier.padding(vertical = ManuDesignSystem.spacing.lg)) {
-                            DataTransferControls(database = database, settings = settings)
+                            DataTransferControls(
+                                database = database,
+                                settings = settings,
+                                // Closes Settings, back to the transaction list
+                                onViewTransactions = onClose
+                            )
                         }
                     }
 
                     // Brings its own cards, like the Payment methods and Defaults pages
                     SettingsPage.DELETE -> DeleteDataControls(settings = settings, database = database)
+
+                    // The same card as on the Settings list
+                    SettingsPage.REMOVE_ADS -> RemoveAdsCard()
                 }
                 Spacer(Modifier.height(20.dp))
             }
@@ -234,7 +254,7 @@ fun SettingsScreen(
             onSave = { name, colorIndex ->
                 scope.launch {
                     safeWrite(context, "add the tag") {
-                        tagDao.insertTag(TagEntity(name = name, colorIndex = colorIndex))
+                        tagDao.findOrInsertTag(name, colorIndex)
                     }
                 }
                 addingTag = false
@@ -383,6 +403,9 @@ private fun MainSettings(
         )
         Spacer(Modifier.height(14.dp))
     }
+
+    // No ads for a few days after watching one video
+    RemoveAdsCard()
 
     SettingsCard {
         SettingsRow(

@@ -1,11 +1,15 @@
 package com.manu.txnkeeper
 
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.LocalActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
@@ -18,6 +22,9 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
@@ -27,6 +34,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -38,11 +46,15 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.tooling.preview.PreviewScreenSizes
 import androidx.room.withTransaction
+import com.manu.txnkeeper.ads.AdFreePass
+import com.manu.txnkeeper.ads.Ads
+import com.manu.txnkeeper.ads.rememberSavedAdHolder
 import com.manu.txnkeeper.data.local.AccountEntity
 import com.manu.txnkeeper.data.local.AccountSummary
 import com.manu.txnkeeper.data.local.DEFAULT_ACCOUNT_NAME
 import com.manu.txnkeeper.data.local.DatabaseModule
 import com.manu.txnkeeper.data.local.TagEntity
+import com.manu.txnkeeper.data.local.TransactionEntity
 import com.manu.txnkeeper.data.local.TransactionTagCrossRef
 import com.manu.txnkeeper.data.local.insertWithTags
 import com.manu.txnkeeper.widget.WidgetActions
@@ -87,6 +99,8 @@ class MainActivity : ComponentActivity() {
             recordQuickTap(intent)
         }
         val settings = AppSettings(this)
+        // Known before the first frame, so the ad space is there (or not) from the start
+        AdFreePass.init(this)
         // The voice model downloads by itself; does nothing if it is already on the phone
         VoiceModelDownloader.start(this)
         setContent {
@@ -119,6 +133,13 @@ class MainActivity : ComponentActivity() {
                 )
             }
         }
+    }
+
+    // The app was opened or came back: has the ad-free time run out?
+    override fun onStart() {
+        super.onStart()
+        AdFreePass.refresh()
+        Ads.onAppStart()
     }
 
     // Called when the app is already open and another image is shared to it, or a widget button is tapped
@@ -178,12 +199,19 @@ fun TxnkeeperApp(
     val dao = remember { database.transactionDao() }
     val scope = rememberCoroutineScope()
 
+    // A tag that exists twice ("Fuel" and "⛽ Fuel") is merged into one; nothing happens when there are none
+    LaunchedEffect(database) {
+        withContext(Dispatchers.IO) { runCatching { mergeDuplicateTags(database) } }
+    }
+
     // Accounts with their balances (updates by itself when anything changes)
     val accounts by remember { dao.observeAccounts() }.collectAsState(initial = emptyList<AccountSummary>())
     // Which account the list shows: null = all accounts
     var accountFilter by rememberSaveable { mutableStateOf<Long?>(null) }
     var showAccounts by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
+    // Which page Settings opens on: its list, or one of the pages the ⋮ menu goes to directly
+    var settingsStart by remember { mutableStateOf(SettingsStart.LIST) }
     var showHelp by remember { mutableStateOf(false) }
     var showAbout by remember { mutableStateOf(false) }
     // The stats chart: what it plots (null = closed), kept after closing so it can slide out
@@ -192,6 +220,10 @@ fun TxnkeeperApp(
         mutableStateOf(StatsRequest(TxnFilters(), "", null))
     }
     var showStats by rememberSaveable { mutableStateOf(false) }
+    // The screen shown after saving (SavedScreen.kt). What it shows is kept while it fades away.
+    var savedSummary by remember { mutableStateOf<SavedSummary?>(null) }
+    var showSaved by remember { mutableStateOf(false) }
+    val savedAd = rememberSavedAdHolder()
 
     // Safety net: there is always at least one account (the database adds it, this covers odd cases)
     LaunchedEffect(Unit) {
@@ -241,6 +273,8 @@ fun TxnkeeperApp(
         accountFilter ?: settings.validDefaultAccountId(accounts.map { it.id }) ?: form.accountId
 
     var fabVisible by remember { mutableStateOf(true) }
+    // Where the + button is, so the list can keep its ads out from under it
+    var fabBounds by remember { mutableStateOf<Rect?>(null) }
     // true while transactions are selected in the list: the + button and the swipe shortcuts step aside
     var selecting by remember { mutableStateOf(false) }
     // Tags for the chips on the Add page
@@ -282,6 +316,7 @@ fun TxnkeeperApp(
     LaunchedEffect(sharedImageUri) {
         sharedImageUri?.let {
             showCamera = false
+            showSaved = false
             startScan(it)
             onSharedImageHandled()
         }
@@ -397,6 +432,7 @@ fun TxnkeeperApp(
         showHelp = false
         showAbout = false
         showStats = false
+        showSaved = false
         when (action) {
             WidgetActions.ADD_TRANSACTION -> {
                 showVoice = false
@@ -441,9 +477,49 @@ fun TxnkeeperApp(
     BackHandler(enabled = showAbout) { showAbout = false }
     // Declared after Settings, so Back closes Accounts first when it was opened from Settings
     BackHandler(enabled = showAccounts) { showAccounts = false }
+    BackHandler(enabled = showSaved) { showSaved = false }
+
+    // The + button, and "Add more" after saving
+    fun openAddPage() {
+        // A blank form starts from your defaults (Settings > Defaults)
+        if (form.isBlank) form.useDefaults()
+        form.accountId = startingAccountId()
+        showAdd = true
+    }
+
+    // After new transactions were saved from the Add page.
+    // During the tutorial there is only the short message.
+    fun showSavedScreen(
+        entries: List<TransactionEntity>,
+        // The tags of each entry, in the same order
+        tagSets: List<Set<Long>> = emptyList(),
+        // Bill lines (only a single entry from the Add page has them)
+        itemNames: List<String> = emptyList()
+    ) {
+        if (settings.tourPending) {
+            snackbarMessage = if (entries.size == 1) "Transaction saved" else "${entries.size} transactions saved"
+            return
+        }
+        savedSummary = SavedSummary(
+            id = System.nanoTime(),
+            entries = entries.mapIndexed { i, entry ->
+                val tagIds = tagSets.getOrElse(i) { emptySet() }
+                SavedEntry(
+                    transaction = entry,
+                    accountName = accounts.firstOrNull { it.id == entry.accountId }?.name.orEmpty(),
+                    tagNames = tags.filter { it.id in tagIds }.map { it.name },
+                    itemNames = if (entries.size == 1) itemNames else emptyList()
+                )
+            },
+            showAd = !AdFreePass.isActive
+        )
+        focusManager.clearFocus()
+        snackbarMessage = null
+        showSaved = true
+    }
 
     // The tutorial belongs to the home screen: it waits while anything else is open
-    val homeIsFree = !showAdd && !showCamera && !showVoice && !showSettings && !showAccounts &&
+    val homeIsFree = !showAdd && !showSaved && !showCamera && !showVoice && !showSettings && !showAccounts &&
             !showHelp && !showAbout && !showStats && !selecting && !ocr.busy &&
             sharedImageUri == null && widgetAction == null && !tourTargets.waitingForSearch
     // A short pause after coming back, so each step arrives on its own
@@ -469,6 +545,26 @@ fun TxnkeeperApp(
 
     // Asked only after the tutorial is done or skipped, so the question does not get in its way
     if (!settings.tourPending) AskForDownloadNotification()
+
+    // Ads (and the consent form, where one is needed) also wait for the tutorial. Nothing starts
+    // during ad-free time.
+    val activity = LocalActivity.current
+    val adFree = AdFreePass.isActive
+    LaunchedEffect(settings.tourPending, adFree, Ads.appStarts) {
+        if (!settings.tourPending && !adFree && activity != null) Ads.start(activity)
+    }
+    // The ad for the "saved" screen is fetched well ahead: once ads are ready, and again after each
+    // time it was used. Opening the Add page (or coming back to the app) replaces one that failed or
+    // got too old.
+    LaunchedEffect(showAdd, showSaved, Ads.ready, adFree, Ads.appStarts) {
+        if (!showSaved && Ads.ready && !adFree) {
+            delay(300)    // lets a page start opening or closing first
+            savedAd.prepare()
+        }
+    }
+    // Covered by another page, or the tutorial is running: no ad may be seen or tapped
+    val adsCovered = settings.tourPending || showAdd || showSaved || showCamera || showVoice || showSettings ||
+            showAccounts || showHelp || showAbout || showStats || ocr.busy
 
     AppBackground {
         CompositionLocalProvider(LocalTourTargets provides tourTargets) {
@@ -502,7 +598,18 @@ fun TxnkeeperApp(
                             accounts = accounts,
                             accountId = accountFilter,
                             onAccountChange = { accountFilter = it },
-                            onOpenSettings = { showSettings = true },
+                            onOpenSettings = {
+                                settingsStart = SettingsStart.LIST
+                                showSettings = true
+                            },
+                            onOpenExportImport = {
+                                settingsStart = SettingsStart.EXPORT_IMPORT
+                                showSettings = true
+                            },
+                            onOpenRemoveAds = {
+                                settingsStart = SettingsStart.REMOVE_ADS
+                                showSettings = true
+                            },
                             onOpenHelp = { showHelp = true },
                             onOpenAbout = { showAbout = true },
                             onScan = { openCamera() },
@@ -511,10 +618,12 @@ fun TxnkeeperApp(
                                 showStats = true
                             },
                             onScrollDirection = { fabVisible = it },
+                            addButtonBounds = { if (fabVisible && !selecting) fabBounds else null },
                             onSelectionModeChange = { selecting = it },
                             searchRequested = searchRequested,
-                            isOnTop = !showAdd && !showCamera && !showVoice && !showSettings &&
+                            isOnTop = !showAdd && !showSaved && !showCamera && !showVoice && !showSettings &&
                                     !showAccounts && !showHelp && !showAbout && !showStats,
+                            adsCovered = adsCovered,
                             onSearchRequestHandled = { searchRequested = false },
                             runInTransaction = { block -> database.withTransaction { block() } }
                         )
@@ -528,15 +637,14 @@ fun TxnkeeperApp(
                             modifier = Modifier
                                 .align(Alignment.BottomEnd)
                                 .padding(end = 20.dp, bottom = 16.dp)
+                                // Measured outside the grow / shrink animation, so it is the full size
+                                .onGloballyPositioned { if (it.size.width > 0) fabBounds = it.boundsInRoot() }
                                 .tourTarget(TourTarget.ADD)
                         ) {
                             ManuFab(
                                 onClick = {
                                     tourTargets.tried(TourTarget.ADD)
-                                    // A blank form starts from your defaults (Settings > Defaults)
-                                    if (form.isBlank) form.useDefaults()
-                                    form.accountId = startingAccountId()
-                                    showAdd = true
+                                    openAddPage()
                                 }
                             ) { Icon(Icons.Default.Add, contentDescription = "Add transaction") }
                         }
@@ -567,7 +675,7 @@ fun TxnkeeperApp(
                             scope.launch {
                                 var newId = 0L
                                 if (safeWrite(context, "add the tag") {
-                                        newId = dao.insertTag(TagEntity(name = name, colorIndex = colorIndex))
+                                        newId = dao.findOrInsertTag(name, colorIndex)
                                     }
                                 ) {
                                     onCreated(newId)
@@ -596,10 +704,10 @@ fun TxnkeeperApp(
                                 form.reset()
                                 form.accountId = account
                                 showAdd = false
-                                snackbarMessage = when (entities.size) {
-                                    0 -> "Nothing saved"
-                                    1 -> "Transaction saved"
-                                    else -> "${entities.size} transactions saved"
+                                if (entities.isEmpty()) {
+                                    snackbarMessage = "Nothing saved"
+                                } else {
+                                    showSavedScreen(entities, tagSets)
                                 }
                             }
                         },
@@ -624,10 +732,35 @@ fun TxnkeeperApp(
                                     form.reset()
                                     showAdd = false
                                 }
-                                snackbarMessage = "Transaction saved"
+                                if (stay) {
+                                    // Save & next goes straight on to the next entry
+                                    snackbarMessage = "Transaction saved"
+                                } else {
+                                    showSavedScreen(listOf(entity), listOf(tagIds), items.map { it.name })
+                                }
                             }
                         }
                     )
+                }
+
+                // ---------------- After saving: the tick, what was saved, and an ad (SavedScreen.kt)
+                ScreenTransition(visible = showSaved, enter = fadeIn(), exit = fadeOut()) {
+                    savedSummary?.let { summary ->
+                        key(summary.id) {
+                            SavedScreen(
+                                summary = summary,
+                                adHolder = savedAd,
+                                active = showSaved,
+                                onAddMore = {
+                                    if (showSaved) {
+                                        showSaved = false
+                                        openAddPage()
+                                    }
+                                },
+                                onDone = { showSaved = false }
+                            )
+                        }
+                    }
                 }
 
                 // ---------------- Stats chart (opened by tapping the balance card)
@@ -644,6 +777,7 @@ fun TxnkeeperApp(
                 // ---------------- Settings page
                 ScreenTransition(visible = showSettings) {
                     SettingsScreen(
+                        startWith = settingsStart,
                         settings = settings,
                         database = database,
                         onManageAccounts = { showAccounts = true },

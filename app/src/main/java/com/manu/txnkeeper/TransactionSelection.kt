@@ -48,6 +48,7 @@ import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import com.manu.txnkeeper.data.local.TransactionTagCrossRef
 
 /*
  * Helpers for the selection mode of the transactions list (long-press a row to start, tap more rows to
@@ -63,6 +64,10 @@ internal const val ID_CHUNK = 500
 /** The transactions with these ids (any number of them). */
 internal suspend fun TransactionDao.loadByIds(ids: Collection<Int>): List<TransactionEntity> =
     ids.chunked(ID_CHUNK).flatMap { getByIds(it) }
+
+/** The tag links of these transactions (any number of them). */
+internal suspend fun TransactionDao.loadTagLinksOf(ids: Collection<Int>): List<TransactionTagCrossRef> =
+    ids.chunked(ID_CHUNK).flatMap { getTagLinksOf(it) }
 
 /** The ids of every transaction a list query matches: what "Select all" selects (not just the loaded page). */
 internal suspend fun TransactionDao.matchingIds(q: TxnQuery): List<Int> {

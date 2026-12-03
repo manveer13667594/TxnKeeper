@@ -19,6 +19,8 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import java.io.BufferedInputStream
 import java.io.File
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.io.FileOutputStream
 import java.io.BufferedOutputStream
 import java.io.ByteArrayOutputStream
@@ -42,31 +44,25 @@ data class ImportResult(
     val imagesAdded: Int = 0,
     /** Rows that name an image the ZIP does not hold (or could not be read): imported without it. */
     val imagesMissing: Int = 0,
-    val fileError: String? = null
+    val fileError: String? = null,
+    /** The newest of the transactions just added (up to ADDED_LIST_LIMIT), to show what came in. */
+    val addedSample: List<TransactionEntity> = emptyList(),
+    /** Dates of the oldest and newest transaction just added (null = none were). */
+    val oldestAdded: Long? = null,
+    val newestAdded: Long? = null,
+    /** The whole file as read (a ZIP's CSV, or an Excel sheet), for the table viewer. Null when it could not be read. */
+    val fileTable: CsvTable? = null
 ) {
-    /** The report to show the user, line by line. Failures, missing images and skipped rows are warnings (red). */
-    fun summaryLines(): List<StatusLine> {
-        if (fileError != null) return listOf(StatusLine("Import failed: $fileError", warning = true))
-        val lines = mutableListOf<StatusLine>()
-        lines += StatusLine(if (imported == 0) "No new transactions were imported." else "Imported $imported transaction${if (imported == 1) "" else "s"}.")
-        if (duplicates > 0) lines += StatusLine("Skipped $duplicates already in the app.")
-        if (imagesAdded > 0) lines += StatusLine("Added $imagesAdded image${if (imagesAdded == 1) "" else "s"}.")
-        if (imagesMissing > 0) lines += StatusLine("$imagesMissing image${if (imagesMissing == 1) " was" else "s were"} missing from the ZIP.", warning = true)
-        if (accountsCreated.isNotEmpty()) lines += StatusLine("New account${if (accountsCreated.size == 1) "" else "s"}: ${accountsCreated.joinToString(", ")}.")
-        if (invalid.isNotEmpty()) {
-            lines += StatusLine("${invalid.size} row${if (invalid.size == 1) "" else "s"} skipped:", warning = true)
-            invalid.take(MAX_SHOWN).forEach { lines += StatusLine("  Row ${it.row}: ${it.reason}", warning = true) }
-            if (invalid.size > MAX_SHOWN) lines += StatusLine("  ...and ${invalid.size - MAX_SHOWN} more", warning = true)
-        }
-        return lines
-    }
-
-    /** The same report as plain text. */
-    fun summary(): String = summaryLines().joinToString("\n") { it.text }
-
-    private companion object {
-        const val MAX_SHOWN = 5
-    }
+    /** The words to show the user about this import. */
+    fun report(): ImportReport = ImportReport.of(
+        imported = imported,
+        duplicates = duplicates,
+        skippedRows = invalid.map { it.row to it.reason },
+        accountsCreated = accountsCreated,
+        imagesAdded = imagesAdded,
+        imagesMissing = imagesMissing,
+        fileError = fileError
+    )
 }
 
 /** Which transactions an export contains. */
@@ -132,8 +128,51 @@ internal fun exportQuery(scope: ExportScope, filters: ExportFilters): TxnQuery =
     hasItems = filters.withItems
 )
 
-/** The first pages of the PDF as pictures, how many pages the whole PDF has, and how many transactions it lists. */
-class PdfPreview(val pages: List<Bitmap>, val totalPages: Int, val transactions: Int)
+/**
+ * The whole PDF, drawn page by page only when a page is on screen (a long export can have hundreds of
+ * pages, too many to hold as pictures). Call [close] when the preview is closed.
+ */
+class PdfPreview internal constructor(
+    private val file: File,
+    private val fd: ParcelFileDescriptor,
+    private val renderer: PdfRenderer,
+    val totalPages: Int,
+    val transactions: Int,
+    /** Height divided by width of a page, to reserve the room before the page is drawn. */
+    val aspect: Float
+) {
+    private val lock = Mutex()
+    private val cache = android.util.LruCache<Int, Bitmap>(6)
+    private var closed = false
+
+    /** Page [index] (from 0) as a picture, or null when the preview was closed meanwhile. */
+    suspend fun page(index: Int, widthPx: Int = 1000): Bitmap? = withContext(Dispatchers.IO) {
+        cache.get(index)?.let { return@withContext it }
+        lock.withLock {
+            if (closed) return@withLock null
+            cache.get(index)?.let { return@withLock it }
+            // PdfRenderer draws one page at a time, which is what the lock is for
+            renderer.openPage(index).use { page ->
+                val h = (widthPx.toFloat() * page.height / page.width).toInt()
+                val bmp = Bitmap.createBitmap(widthPx, h, Bitmap.Config.ARGB_8888)
+                bmp.eraseColor(Color.WHITE)
+                page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                cache.put(index, bmp)
+                bmp
+            }
+        }
+    }
+
+    suspend fun close() = withContext(Dispatchers.IO) {
+        lock.withLock {
+            if (closed) return@withLock
+            closed = true
+            runCatching { renderer.close() }
+            runCatching { fd.close() }
+            file.delete()
+        }
+    }
+}
 
 /** What an export would contain (see [DataTransfer.preview]). [rows] is only the first part of them. */
 data class ExportPreview(
@@ -145,6 +184,9 @@ data class ExportPreview(
 
 /** What an export wrote: how many transactions, and how many images went with them. */
 data class ExportResult(val transactions: Int, val images: Int = 0)
+
+/** How many of the added transactions the import result keeps to list on the screen. */
+private const val ADDED_LIST_LIMIT = 200
 
 /** File layout of the ZIP made by "export with images" (and read back by import). */
 private const val ZIP_CSV_NAME = "transactions.csv"
@@ -205,32 +247,55 @@ object DataTransfer {
      * first [maxPages] pages to bitmaps, so the person sees how it will look before saving.
      */
     suspend fun renderPdfPreview(
-        context: Context, database: AppDatabase, scope: ExportScope, filters: ExportFilters,
-        maxPages: Int = 4, widthPx: Int = 1000
+        context: Context, database: AppDatabase, scope: ExportScope, filters: ExportFilters
     ): PdfPreview = withContext(Dispatchers.IO) {
         val rows = loadRows(context, database, scope, filters, withImages = false)
         val accountName = filters.accountId?.let { id ->
             database.transactionDao().getAccountsOnce().firstOrNull { it.id == id }?.name
         }
         val file = File(context.cacheDir, "pdf_preview.pdf")
+        var fd: ParcelFileDescriptor? = null
+        var renderer: PdfRenderer? = null
         try {
             FileOutputStream(file).use { TxnPdf.write(rows, it, scopeLabel = scopeLabel(scope, filters, accountName)) }
-            ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY).use { fd ->
-                PdfRenderer(fd).use { renderer ->
-                    val pages = (0 until minOf(renderer.pageCount, maxPages)).map { i ->
-                        renderer.openPage(i).use { page ->
-                            val h = (widthPx.toFloat() * page.height / page.width).toInt()
-                            val bmp = Bitmap.createBitmap(widthPx, h, Bitmap.Config.ARGB_8888)
-                            bmp.eraseColor(Color.WHITE)
-                            page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
-                            bmp
-                        }
-                    }
-                    PdfPreview(pages, renderer.pageCount, rows.size)
-                }
-            }
-        } finally {
+            fd = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
+            renderer = PdfRenderer(fd)
+            val aspect = renderer.openPage(0).use { it.height.toFloat() / it.width }
+            PdfPreview(file, fd, renderer, renderer.pageCount, rows.size, aspect)
+        } catch (e: Throwable) {
+            runCatching { renderer?.close() }
+            runCatching { fd?.close() }
             file.delete()
+            throw e
+        }
+    }
+
+    /** Every transaction an export with these choices would hold, as the table the CSV would show. */
+    suspend fun previewTable(
+        context: Context, database: AppDatabase, scope: ExportScope, filters: ExportFilters
+    ): CsvTable? = withContext(Dispatchers.IO) {
+        val rows = loadRows(context, database, scope, filters, withImages = false)
+        CsvTable.of(TxnCsv.parseTable(TxnCsv.write(rows)))
+    }
+
+    /**
+     * A saved or picked file as a table: a CSV, an export ZIP (its CSV), or an Excel workbook (first
+     * sheet). Null when there is nothing to show.
+     */
+    suspend fun readFileTable(context: Context, uri: Uri): CsvTable? = withContext(Dispatchers.IO) {
+        try {
+            val isZip = openInput(context, uri).use { looksLikeZip(it) }
+            val table: List<List<String>>? = if (isZip) {
+                openInput(context, uri).use { XlsxReader.read(it) }
+                    ?: readZipCsv(context, uri)?.let { TxnCsv.parseTable(TxnCsv.decode(it)) }
+            } else {
+                TxnCsv.parseTable(TxnCsv.decode(openInput(context, uri).use { it.readBytes() }))
+            }
+            table?.let { CsvTable.of(it) }
+        } catch (e: ZipException) {
+            null
+        } catch (e: IllegalStateException) {
+            null
         }
     }
 
@@ -393,26 +458,45 @@ object DataTransfer {
     suspend fun importFile(context: Context, database: AppDatabase, uri: Uri): ImportResult = withContext(Dispatchers.IO) {
         val isZip = openInput(context, uri).use { looksLikeZip(it) }
 
-        val text: String
-        if (isZip) {
-            val csv: String? = try {
-                readZipCsv(context, uri)
+        // An Excel workbook is a ZIP too: a CSV that was opened and saved in Excel ends up as one
+        val sheet: List<List<String>>? = if (isZip) {
+            try {
+                openInput(context, uri).use { XlsxReader.read(it) }
             } catch (e: ZipException) {
                 return@withContext ImportResult(fileError = "This ZIP file could not be read.")
+            } catch (e: IllegalStateException) {
+                return@withContext ImportResult(fileError = e.message ?: "This Excel file is too large.")
             }
-            if (csv == null) {
-                return@withContext ImportResult(fileError = "This ZIP has no CSV file in it (expected $ZIP_CSV_NAME).")
-            }
-            text = csv
         } else {
-            text = openInput(context, uri).use { it.readBytes().toString(Charsets.UTF_8) }
+            null
         }
+        val fromExport = isZip && sheet == null   // only a ZIP made by this app's export carries images
 
-        val parsed = TxnCsv.read(text)
-        if (parsed.fileError != null) return@withContext ImportResult(fileError = parsed.fileError)
+        val parsed: CsvReadResult
+        val fileRows: List<List<String>>
+        if (sheet != null) {
+            fileRows = sheet
+            parsed = TxnCsv.readTable(sheet)
+        } else {
+            val bytes: ByteArray = if (isZip) {
+                val csv: ByteArray? = try {
+                    readZipCsv(context, uri)
+                } catch (e: ZipException) {
+                    return@withContext ImportResult(fileError = "This ZIP file could not be read.")
+                }
+                csv ?: return@withContext ImportResult(
+                    fileError = "This ZIP has no CSV file in it (expected $ZIP_CSV_NAME)."
+                )
+            } else {
+                openInput(context, uri).use { it.readBytes() }
+            }
+            fileRows = TxnCsv.parseTable(TxnCsv.decode(bytes))
+            parsed = TxnCsv.readTable(fileRows)
+        }
+        if (parsed.fileError != null) return@withContext ImportResult(fileError = parsed.fileError, fileTable = CsvTable.of(fileRows))
 
         // From a ZIP: save the images the CSV names (null = a plain CSV, images are not involved)
-        val images: Map<String, String>? = if (isZip) {
+        val images: Map<String, String>? = if (fromExport) {
             try {
                 extractImages(context, uri, parsed.rows.mapNotNull { it.imageFile }.toSet())
             } catch (e: ZipException) {
@@ -432,7 +516,7 @@ object DataTransfer {
         }
         // Saved from the ZIP but not used (the app already had that transaction, with its own image)
         ReceiptStore.deleteAll(context, extracted - applied.usedImages)
-        applied.result
+        applied.result.copy(fileTable = CsvTable.of(fileRows))
     }
 
     private class Applied(val result: ImportResult, val usedImages: Set<String>)
@@ -454,15 +538,27 @@ object DataTransfer {
 
             // The transactions the app already has, per key (a key can have several identical ones)
             val existing = HashMap<String, ArrayDeque<TransactionEntity>>()
+            // The same, per minute: a file that was opened and saved in Excel has lost its seconds
+            val existingByMinute = HashMap<String, ArrayDeque<TransactionEntity>>()
+            val matched = HashSet<Int>()
             if (parsed.rows.isNotEmpty()) {
-                // Only rows inside the file's own time span (to the second) can be duplicates,
+                // Only rows inside the file's own time span (to the minute) can be duplicates,
                 // so the rest of a big table is not loaded
-                val from = parsed.rows.minOf { it.dateTime } / 1000 * 1000
-                val to = parsed.rows.maxOf { it.dateTime } / 1000 * 1000 + 999
+                val from = parsed.rows.minOf { it.dateTime } / 60_000 * 60_000
+                val to = parsed.rows.maxOf { it.dateTime } / 60_000 * 60_000 + 59_999
                 dao.getBetweenOnce(from, to).forEach {
                     existing.getOrPut(dupKey(it.accountId, it.dateTime, it.amountPaise, it.type, it.title)) { ArrayDeque() }
                         .addLast(it)
+                    existingByMinute.getOrPut(minuteKey(it.accountId, it.dateTime, it.amountPaise, it.type, it.title)) { ArrayDeque() }
+                        .addLast(it)
                 }
+            }
+            fun takeFrom(queue: ArrayDeque<TransactionEntity>?): TransactionEntity? {
+                while (queue != null) {
+                    val next = queue.removeFirstOrNull() ?: return null
+                    if (matched.add(next.id)) return next
+                }
+                return null
             }
 
             val toInsert = ArrayList<TransactionEntity>()
@@ -489,7 +585,10 @@ object DataTransfer {
                 }
 
                 val key = dupKey(accountId, row.dateTime, row.amountPaise, row.type, row.title)
-                val already = existing[key]?.removeFirstOrNull()
+                var already = takeFrom(existing[key])
+                if (already == null && row.dateTime % 60_000L == 0L) {
+                    already = takeFrom(existingByMinute[minuteKey(accountId, row.dateTime, row.amountPaise, row.type, row.title)])
+                }
                 if (already != null) {
                     duplicates++
                     // The app has it without an image: the one from the file completes it
@@ -518,14 +617,14 @@ object DataTransfer {
             if (tagsToInsert.any { it.isNotEmpty() }) {
                 val tagIds = HashMap<String, Long>()
                 val knownTags = dao.observeTags().first()
-                knownTags.forEach { tagIds.putIfAbsent(it.name.trim().lowercase(), it.id) }
+                knownTags.forEach { tagIds.putIfAbsent(TagRules.key(it.name), it.id) }
                 var nextColor = knownTags.size
                 val links = ArrayList<TransactionTagCrossRef>()
                 tagsToInsert.forEachIndexed { i, names ->
                     for (raw in names) {
                         val name = cleanTagName(raw)
                         if (name.isEmpty()) continue
-                        val id = tagIds.getOrPut(name.lowercase()) {
+                        val id = tagIds.getOrPut(TagRules.key(name)) {
                             dao.insertTag(TagEntity(name = name, colorIndex = nextColor++ % TAG_COLORS.size))
                         }
                         links += TransactionTagCrossRef(newIds[i].toInt(), id)
@@ -541,7 +640,10 @@ object DataTransfer {
                     invalid = parsed.errors,
                     accountsCreated = created,
                     imagesAdded = used.size,
-                    imagesMissing = missing
+                    imagesMissing = missing,
+                    addedSample = toInsert.sortedByDescending { it.dateTime }.take(ADDED_LIST_LIMIT),
+                    oldestAdded = toInsert.minOfOrNull { it.dateTime },
+                    newestAdded = toInsert.maxOfOrNull { it.dateTime }
                 ),
                 usedImages = used
             )
@@ -567,8 +669,8 @@ object DataTransfer {
     }
 
     /** The text of the CSV inside the ZIP (the first .csv outside the images folder), or null if there is none. */
-    private fun readZipCsv(context: Context, uri: Uri): String? {
-        var found: String? = null
+    private fun readZipCsv(context: Context, uri: Uri): ByteArray? {
+        var found: ByteArray? = null
         ZipInputStream(BufferedInputStream(openInput(context, uri))).use { zip ->
             while (found == null) {
                 val entry = zip.nextEntry ?: break
@@ -576,7 +678,7 @@ object DataTransfer {
                 if (entry.isDirectory || name.startsWith(ZIP_IMAGES_DIR) || name.startsWith("__MACOSX/")) continue
                 if (!name.lowercase().endsWith(".csv")) continue
                 val bytes = readLimited(zip, MAX_ZIP_CSV_BYTES) ?: error("The CSV file inside the ZIP is too large.")
-                found = bytes.toString(Charsets.UTF_8)
+                found = bytes
             }
         }
         return found
@@ -624,6 +726,9 @@ object DataTransfer {
     }
 
     // The CSV keeps time to the second and the amount to the paisa, so compare only that much.
+    private fun minuteKey(accountId: Long, dateTime: Long, amountPaise: Long, type: String, title: String): String =
+        "$accountId|m${dateTime / 60_000}|$amountPaise|$type|${title.trim().lowercase()}"
+
     private fun dupKey(accountId: Long, dateTime: Long, amountPaise: Long, type: String, title: String): String =
         "$accountId|${dateTime / 1000}|$amountPaise|$type|${title.trim().lowercase()}"
 }

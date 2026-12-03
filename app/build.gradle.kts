@@ -4,6 +4,16 @@ plugins {
     alias(libs.plugins.ksp)
 }
 
+// ---------------------------------------------------------------- AdMob IDs
+// These are Google's public TEST IDs. They show test ads only and earn nothing.
+// Replace all of them with your own IDs before releasing a version with real ads.
+val admobAppId = "ca-app-pub-3940256099942544~3347511713"
+val admobBannerId = "ca-app-pub-3940256099942544/6300978111"     // fixed size banner (320x50)
+val admobListNativeId = "ca-app-pub-3940256099942544/2247696110"  // native ad (320x50) in the transaction list
+val admobSavedNativeId = "ca-app-pub-3940256099942544/2247696110" // native ad after saving
+val admobSavedBannerId = "ca-app-pub-3940256099942544/6300978111" // banner (320x100) after saving, if no native ad
+val admobRewardedId = "ca-app-pub-3940256099942544/5224354917"
+
 android {
     namespace = "com.manu.txnkeeper"
     compileSdk {
@@ -20,6 +30,14 @@ android {
         versionName = "1.0.1"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+
+        manifestPlaceholders["admobAppId"] = admobAppId
+        buildConfigField("String", "ADMOB_APP_ID", "\"$admobAppId\"")
+        buildConfigField("String", "ADMOB_BANNER_ID", "\"$admobBannerId\"")
+        buildConfigField("String", "ADMOB_LIST_NATIVE_ID", "\"$admobListNativeId\"")
+        buildConfigField("String", "ADMOB_SAVED_BANNER_ID", "\"$admobSavedBannerId\"")
+        buildConfigField("String", "ADMOB_SAVED_NATIVE_ID", "\"$admobSavedNativeId\"")
+        buildConfigField("String", "ADMOB_REWARDED_ID", "\"$admobRewardedId\"")
     }
 
     buildTypes {
@@ -51,7 +69,16 @@ ksp {
     arg("room.schemaLocation", "$projectDir/schemas")
 }
 
+// The Next-Gen ads SDK already has these classes; having both breaks the build
+configurations.configureEach {
+    exclude(group = "com.google.android.gms", module = "play-services-ads")
+    exclude(group = "com.google.android.gms", module = "play-services-ads-lite")
+}
+
 dependencies {
+    // Ads: AdMob (Google Mobile Ads Next-Gen SDK) and Google's consent form (UMP)
+    implementation("com.google.android.libraries.ads.mobile.sdk:ads-mobile-sdk:1.7.0")
+    implementation("com.google.android.ump:user-messaging-platform:4.0.0")
 //    implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.compose.material3)

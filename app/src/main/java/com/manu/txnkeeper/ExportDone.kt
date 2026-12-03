@@ -20,6 +20,12 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -208,6 +214,7 @@ fun ExportDialog(progress: ExportProgress, onDone: () -> Unit) {
                         Text(progress.summary, style = MaterialTheme.typography.bodyMedium)
                         FileDetails(progress.file)
                         Row(horizontalArrangement = Arrangement.spacedBy(ManuDesignSystem.spacing.sm)) {
+                            ViewTableButton(progress.file, Modifier.weight(1f))
                             ManuOutlineButton(
                                 modifier = Modifier.weight(1f),
                                 onClick = { openExport(context, progress.file) }
@@ -247,6 +254,7 @@ fun LastExportCard(file: ExportedFile) {
             )
             FileDetails(file)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (canViewAsTable(file)) ViewTableTextButton(file)
                 ManuTextButton(onClick = { openExport(context, file) }) { Text("Open") }
                 ManuTextButton(onClick = { shareExport(context, file) }) { Text("Share") }
             }
@@ -266,4 +274,36 @@ private fun FileDetails(file: ExportedFile) {
             )
         }
     }
+}
+/** A CSV or ZIP export can be looked at as a table inside the app (a ZIP shows the CSV it holds). */
+private fun canViewAsTable(file: ExportedFile): Boolean =
+    file.mime == "text/csv" || file.mime.contains("zip", ignoreCase = true) ||
+            file.name.endsWith(".csv", true) || file.name.endsWith(".zip", true)
+
+/** Reads the saved file and opens it in the table viewer; says so when it cannot be read. */
+@Composable
+private fun rememberTableOpener(file: ExportedFile): () -> Unit {
+    val context = LocalContext.current
+    val coroutines = rememberCoroutineScope()
+    var table by remember { mutableStateOf<CsvTable?>(null) }
+    table?.let { CsvViewerDialog(title = file.name, table = it, onClose = { table = null }) }
+    return {
+        if (stillThere(context, file)) coroutines.launch {
+            val loaded = DataTransfer.readFileTable(context, file.uri)
+            if (loaded == null) toast(context, "Couldn't read this file as a table.") else table = loaded
+        }
+    }
+}
+
+/** "View" for the export popup: only for files that can be shown as a table (nothing for a PDF). */
+@Composable
+private fun ViewTableButton(file: ExportedFile, modifier: Modifier) {
+    val open = rememberTableOpener(file)
+    if (canViewAsTable(file)) ManuOutlineButton(modifier = modifier, onClick = open) { Text("View", maxLines = 1) }
+}
+
+@Composable
+private fun ViewTableTextButton(file: ExportedFile) {
+    val open = rememberTableOpener(file)
+    ManuTextButton(onClick = open) { Text("View") }
 }

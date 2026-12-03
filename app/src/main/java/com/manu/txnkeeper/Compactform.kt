@@ -2,6 +2,8 @@ package com.manu.txnkeeper
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -15,7 +17,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import com.manu.txnkeeper.ui.theme.ExpenseColor
+import com.manu.txnkeeper.ui.theme.IncomeColor
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -56,15 +61,45 @@ fun PickChip(
     }
 }
 
-/** Expense | Income as one small switch (sits beside the amount). [type] is "EXPENSE" or "INCOME". */
+/**
+ * Expense | Income as one switch (sits under the amount). [type] is "EXPENSE" or "INCOME".
+ * The chosen side is tinted red (expense) or green (income), like the amounts in the list.
+ */
 @Composable
 fun TypeToggle(type: String, onChange: (String) -> Unit, modifier: Modifier = Modifier) {
-    SegmentedRow(
-        labels = listOf("Expense", "Income"),
-        selectedIndex = if (type == "INCOME") 1 else 0,
-        onSelect = { onChange(if (it == 1) "INCOME" else "EXPENSE") },
-        modifier = modifier
+    val scheme = MaterialTheme.colorScheme
+    val sides = listOf(
+        Triple("EXPENSE", "Expense", ExpenseColor),
+        Triple("INCOME", "Income", IncomeColor)
     )
+    Row(
+        modifier = modifier
+            .clip(RoundedCornerShape(12.dp))
+            .background(scheme.onSurface.copy(alpha = 0.05f))
+            .padding(3.dp),
+        horizontalArrangement = Arrangement.spacedBy(2.dp)
+    ) {
+        sides.forEach { (value, label, tint) ->
+            val on = (if (type == "INCOME") "INCOME" else "EXPENSE") == value
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(9.dp))
+                    .background(if (on) tint.copy(alpha = 0.18f) else Color.Transparent)
+                    .clickable { onChange(value) }
+                    .padding(vertical = 9.dp, horizontal = 6.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = if (on) FontWeight.SemiBold else FontWeight.Normal,
+                    color = if (on) tint else scheme.onSurfaceVariant,
+                    maxLines = 1
+                )
+            }
+        }
+    }
 }
 
 /** A quiet link that turns the amount into a bill with several items. */
@@ -81,6 +116,7 @@ fun AddItemsLink(onClick: () -> Unit, modifier: Modifier = Modifier) {
         Icon(Icons.Default.Add, contentDescription = null, tint = scheme.primary, modifier = Modifier.size(18.dp))
         Text(
             text = "Add items",
+            maxLines = 1,
             style = MaterialTheme.typography.labelLarge,
             fontWeight = FontWeight.SemiBold,
             color = scheme.primary,

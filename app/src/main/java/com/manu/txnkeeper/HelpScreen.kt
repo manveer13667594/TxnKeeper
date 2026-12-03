@@ -101,12 +101,12 @@ private val FAQS = listOf(
     ),
     Faq(
         question = "How do I export my data?",
-        answer = "Open ⋮, then Settings, then Export & import. Choose what to export, then export it as CSV or PDF. With Include images on, CSV becomes a ZIP that holds your images.\n" +
+        answer = "Open ⋮, then Export & import. Choose what to export, then export it as CSV or PDF. With Include images on, CSV becomes a ZIP that holds your images.\n" +
                 "Pick where to save the file. When it's done, you can open or share it. Last export shows the newest file and where it was saved."
     ),
     Faq(
         question = "How do I import my data?",
-        answer = "Open ⋮, then Settings, then Export & import, and tap Import from CSV or ZIP. Use a CSV or a ZIP made by TxnKeeper. A ZIP brings back images too.\n" +
+        answer = "Open ⋮, then Export & import, and tap Import from CSV or ZIP. Use a CSV or a ZIP made by TxnKeeper. A ZIP brings back images too.\n" +
                 "Opening balances are not included, so set them again in Accounts if needed."
     ),
     Faq(
