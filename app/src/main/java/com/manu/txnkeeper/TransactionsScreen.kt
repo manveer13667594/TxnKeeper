@@ -219,6 +219,12 @@ fun TransactionsScreen(
     onOpenRemoveAds: () -> Unit,
     onOpenHelp: () -> Unit,
     onOpenAbout: () -> Unit,
+    /** The profile card beside the ⋮ menu: opens the Profile page, growing out of the card at this place. */
+    onOpenProfile: (androidx.compose.ui.unit.IntRect) -> Unit = {},
+    /** Goes up by one each time the ⋮ menu should open again by itself (coming back from the Profile page). */
+    reopenMenuSignal: Int = 0,
+    /** true while the ⋮ menu is open, so the screen can dim itself and hide its ads. */
+    onMenuVisibleChange: (Boolean) -> Unit = {},
     onScan: () -> Unit,
     /**
      * Tapping the balance card opens the stats chart for what the list shows now: the query,
@@ -245,6 +251,11 @@ fun TransactionsScreen(
 ) {
     val context = LocalContext.current
     var menuOpen by remember { mutableStateOf(false) }
+    LaunchedEffect(menuOpen) { onMenuVisibleChange(menuOpen) }
+    // true when the menu opened by itself because the Profile page was closed (its card is then there at once)
+    var menuFromProfile by remember { mutableStateOf(false) }
+    LaunchedEffect(reopenMenuSignal) { if (reopenMenuSignal > 0) { menuFromProfile = true; menuOpen = true } }
+    androidx.compose.runtime.DisposableEffect(Unit) { onDispose { onMenuVisibleChange(false) } }
     val scope = rememberCoroutineScope()
     val focusManager = LocalFocusManager.current
     val searchFocus = remember { FocusRequester() }
@@ -690,6 +701,7 @@ fun TransactionsScreen(
                     Box {
                         IconButton(
                             onClick = {
+                                menuFromProfile = false
                                 menuOpen = true
                                 tour?.tried(TourTarget.MENU)
                             },
@@ -720,32 +732,14 @@ fun TransactionsScreen(
                                     label = "Settings",
                                     leadingIcon = { Icon(Icons.Default.Settings, "Settings") },
                                     onClick = onOpenSettings
-                                ),
-                                ManuMenuItem(label = "Help", onClick = onOpenHelp, leadingIcon = {
-                                    Icon(
-                                        Icons.AutoMirrored.Filled.Help, "Help"
-                                    )
-                                }),
-                                // Only there once an email address is set (FEEDBACK_EMAIL in AboutScreen.kt)
-                                if (FEEDBACK_EMAIL.isNotBlank()) {
-                                    ManuMenuItem(
-                                        label = "Send feedback",
-                                        leadingIcon = {
-                                            Icon(
-                                                Icons.AutoMirrored.Filled.Chat,
-                                                "Send Feedback"
-                                            )
-                                        },
-                                        onClick = { sendFeedback(context) })
-                                } else {
-                                    null
-                                },
-                                ManuMenuItem(
-                                    label = "About",
-                                    leadingIcon = { Icon(Icons.Default.Info, "About") },
-                                    onClick = onOpenAbout
                                 )
                             ),
+                        )
+                        // The card beside the menu; tapping it opens the Profile page
+                        if (menuOpen) MenuProfileCard(
+                            name = settings.displayName,
+                            instant = menuFromProfile,
+                            onClick = { place -> menuOpen = false; onOpenProfile(place) }
                         )
                     }
                 }

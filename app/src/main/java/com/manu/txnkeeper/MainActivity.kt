@@ -7,6 +7,8 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import androidx.compose.foundation.background
+import androidx.compose.ui.draw.blur
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.LocalActivity
@@ -214,6 +216,17 @@ fun TxnkeeperApp(
     var settingsStart by remember { mutableStateOf(SettingsStart.LIST) }
     var showHelp by remember { mutableStateOf(false) }
     var showAbout by remember { mutableStateOf(false) }
+    var showProfile by remember { mutableStateOf(false) }
+    // Where the profile card was when it was tapped (the Profile page grows out of it), and a counter
+    // that makes the ⋮ menu open again when the Profile page is closed
+    var profileOrigin by remember { mutableStateOf(androidx.compose.ui.unit.IntRect.Zero) }
+    var menuReopenSignal by remember { mutableStateOf(0) }
+    fun closeProfile() {
+        showProfile = false
+        menuReopenSignal++
+    }
+    // true while the home screen's ⋮ menu is open: the screen dims and its ads are hidden
+    var homeMenuOpen by remember { mutableStateOf(false) }
     // The stats chart: what it plots (null = closed), kept after closing so it can slide out
     // Saved, so rotating the phone keeps the Stats page open
     var statsRequest by rememberSaveable(stateSaver = StatsRequestSaver) {
@@ -431,6 +444,7 @@ fun TxnkeeperApp(
         showAccounts = false
         showHelp = false
         showAbout = false
+        showProfile = false
         showStats = false
         showSaved = false
         when (action) {
@@ -472,6 +486,8 @@ fun TxnkeeperApp(
         showAdd = false
     }
     BackHandler(enabled = showStats) { showStats = false }
+    // Registered before Settings/Help/About, so those (opened over the Profile page) close first
+    BackHandler(enabled = showProfile) { closeProfile() }
     BackHandler(enabled = showSettings) { showSettings = false }
     BackHandler(enabled = showHelp) { showHelp = false }
     BackHandler(enabled = showAbout) { showAbout = false }
@@ -520,7 +536,7 @@ fun TxnkeeperApp(
 
     // The tutorial belongs to the home screen: it waits while anything else is open
     val homeIsFree = !showAdd && !showSaved && !showCamera && !showVoice && !showSettings && !showAccounts &&
-            !showHelp && !showAbout && !showStats && !selecting && !ocr.busy &&
+            !showHelp && !showAbout && !showProfile && !showStats && !selecting && !ocr.busy &&
             sharedImageUri == null && widgetAction == null && !tourTargets.waitingForSearch
     // A short pause after coming back, so each step arrives on its own
     var tourReady by remember { mutableStateOf(false) }
@@ -564,7 +580,8 @@ fun TxnkeeperApp(
     }
     // Covered by another page, or the tutorial is running: no ad may be seen or tapped
     val adsCovered = settings.tourPending || showAdd || showSaved || showCamera || showVoice || showSettings ||
-            showAccounts || showHelp || showAbout || showStats || ocr.busy
+            showAccounts || showHelp || showAbout || showProfile || showStats || ocr.busy ||
+            homeMenuOpen
 
     AppBackground {
         CompositionLocalProvider(LocalTourTargets provides tourTargets) {
@@ -572,7 +589,12 @@ fun TxnkeeperApp(
 
                 // ---------------- Home: the transactions list, with the Add button at the bottom.
                 // ManuScaffold already insets for the status bar, navigation bar and keyboard.
+                // While the ⋮ menu is open the home screen is blurred a little (Android 12+) and dimmed below
+                val homeBlur by androidx.compose.animation.core.animateDpAsState(
+                    if (homeMenuOpen) 6.dp else 0.dp, label = "homeBlur"
+                )
                 ManuScaffold(
+                    modifier = Modifier.blur(homeBlur),
                     snackbarHost = {
                         ManuSnackbar(
                             message = snackbarMessage ?: "",
@@ -612,6 +634,12 @@ fun TxnkeeperApp(
                             },
                             onOpenHelp = { showHelp = true },
                             onOpenAbout = { showAbout = true },
+                            onOpenProfile = { place ->
+                                profileOrigin = place
+                                showProfile = true
+                            },
+                            reopenMenuSignal = menuReopenSignal,
+                            onMenuVisibleChange = { homeMenuOpen = it },
                             onScan = { openCamera() },
                             onOpenStats = { filters, search, account ->
                                 statsRequest = StatsRequest(filters, search, account)
@@ -622,7 +650,7 @@ fun TxnkeeperApp(
                             onSelectionModeChange = { selecting = it },
                             searchRequested = searchRequested,
                             isOnTop = !showAdd && !showSaved && !showCamera && !showVoice && !showSettings &&
-                                    !showAccounts && !showHelp && !showAbout && !showStats,
+                                    !showAccounts && !showHelp && !showAbout && !showProfile && !showStats,
                             adsCovered = adsCovered,
                             onSearchRequestHandled = { searchRequested = false },
                             runInTransaction = { block -> database.withTransaction { block() } }
@@ -771,6 +799,26 @@ fun TxnkeeperApp(
                         settings = settings,
                         accounts = accounts,
                         onClose = { showStats = false }
+                    )
+                }
+
+                // ---------------- Dim layer behind the ⋮ menu and its profile card (the menu windows float above it)
+                androidx.compose.animation.AnimatedVisibility(
+                    visible = homeMenuOpen,
+                    enter = androidx.compose.animation.fadeIn(),
+                    exit = androidx.compose.animation.fadeOut()
+                ) {
+                    Box(modifier = Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Color.Black.copy(alpha = 0.5f)))
+                }
+
+                // ---------------- Profile page: grows out of the card beside the ⋮ menu, and going back
+                // returns to the dimmed home screen with the menu open
+                RevealFromCard(visible = showProfile, origin = profileOrigin) {
+                    ProfileScreen(
+                        settings = settings,
+                        onOpenHelp = { showHelp = true },
+                        onOpenAbout = { showAbout = true },
+                        onClose = { closeProfile() }
                     )
                 }
 
