@@ -1,6 +1,40 @@
 package com.manu.txnkeeper
 
+import android.content.Intent
+import android.net.Uri
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.layout.height
+import androidx.compose.material.icons.filled.Block
+import androidx.compose.material.icons.filled.CalendarToday
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.SystemUpdate
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import androidx.compose.material.icons.filled.ImportExport
+import androidx.compose.material.icons.filled.LocalFireDepartment
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import com.manu.manudesignsystem.components.ManuDialog
+import com.manu.txnkeeper.ads.AdFreePass
+import com.manu.txnkeeper.data.local.AccountSummary
+import com.manu.txnkeeper.data.local.TransactionDao
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.TimeZone
 import androidx.compose.foundation.background
+import androidx.compose.foundation.basicMarquee
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -36,6 +70,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextOverflow
@@ -63,11 +98,11 @@ import com.manu.manudesignsystem.components.ManuTopBar
  * drawn by the library, so its width is a guess (its widest row is "Export & import"). If the card
  * overlaps the menu on a phone, make [MENU_WIDTH_GUESS] bigger; if there is a gap, make it smaller.
  */
-private val MENU_EDGE = 8.dp
-private val MENU_WIDTH_GUESS = 224.dp
+private val MENU_EDGE = 29.dp
+private val MENU_WIDTH_GUESS = 163.dp
 private val MENU_GAP = 12.dp
-private val MIN_CARD_WIDTH = 104.dp
-private val MAX_CARD_WIDTH = 150.dp
+private val MIN_CARD_WIDTH = 152.dp
+private val MAX_CARD_WIDTH = 172.dp
 
 /** The round avatar: the first letter of the name, or a person icon while there is no name. */
 @Composable
@@ -81,7 +116,11 @@ private fun Avatar(name: String, size: Dp) {
     ) {
         val letter = name.trim().firstOrNull()?.uppercaseChar()
         if (letter != null) {
-            Text(letter.toString(), style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.primary)
+            Text(
+                letter.toString(),
+                style = if (size >= 64.dp) MaterialTheme.typography.headlineMedium else MaterialTheme.typography.titleLarge,
+                color = MaterialTheme.colorScheme.primary
+            )
         } else {
             Icon(Icons.Default.Person, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
         }
@@ -97,8 +136,9 @@ private const val CARD_DELAY_MS = 90L
  * page can grow out of it. With [instant] the card is simply there (no waiting, no fade): used when the
  * menu comes back while the Profile page shrinks into this card.
  */
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
-fun MenuProfileCard(name: String, instant: Boolean = false, onClick: (IntRect) -> Unit) {
+fun MenuProfileCard(name: String, instant: Boolean = false, onEditName: () -> Unit = {}, onClick: (IntRect) -> Unit) {
     val density = LocalDensity.current
     val screenWidth = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp.dp
     // As wide as the room beside the menu allows, but never tiny and never huge
@@ -116,6 +156,11 @@ fun MenuProfileCard(name: String, instant: Boolean = false, onClick: (IntRect) -
                 return at
             }
         }
+    }
+    // How many days the app has been used, shown on the card
+    val context = LocalContext.current
+    val daysUsed by androidx.compose.runtime.produceState(0, context) {
+        value = withContext(Dispatchers.IO) { ActivityLog.daysUsed(context) }
     }
     // Appears with the menu (same fade and grow from the corner), not a moment before it
     var shown by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(instant) }
@@ -136,32 +181,88 @@ fun MenuProfileCard(name: String, instant: Boolean = false, onClick: (IntRect) -
         ) {
             ManuCard(modifier = Modifier.width(cardWidth).clickable { onClick(place[0]) }) {
                 Column(
-                    modifier = Modifier.fillMaxWidth().padding(vertical = 18.dp, horizontal = 10.dp),
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 16.dp, horizontal = 12.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Avatar(name, 60.dp)
+                    // The avatar, with a small pencil to change the name right here
+                    Box {
+                        Avatar(name, 76.dp)
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .align(Alignment.BottomEnd)
+                                .size(28.dp)
+                                .clip(CircleShape)
+                                .background(MaterialTheme.colorScheme.surfaceVariant)
+                                .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f), CircleShape)
+                                .clickable(onClickLabel = "Edit name", onClick = onEditName)
+                        ) {
+                            Icon(
+                                Icons.Default.Edit, contentDescription = "Edit name",
+                                modifier = Modifier.size(15.dp), tint = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                    }
                     Text(
                         text = name.ifBlank { "Profile" },
                         style = MaterialTheme.typography.titleMedium,
+                        fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold,
+                        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                         maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        softWrap = false,
+                        // A long name scrolls by itself, a short one stays still
+                        modifier = Modifier.fillMaxWidth().basicMarquee(iterations = Int.MAX_VALUE)
                     )
+                    Box(
+                        Modifier.fillMaxWidth().height(1.dp)
+                            .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f))
+                    )
+                    // How many days the app has been used (logged once a day, ActivityLog.kt)
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.fillMaxWidth()
                     ) {
+                        Icon(
+                            Icons.Default.CalendarToday, contentDescription = null,
+                            modifier = Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                         Text(
-                            "View profile",
-                            style = MaterialTheme.typography.bodySmall,
+                            text = androidx.compose.ui.text.buildAnnotatedString {
+                                append("Used for ")
+                                pushStyle(androidx.compose.ui.text.SpanStyle(fontWeight = androidx.compose.ui.text.font.FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface))
+                                append(ProfileStats.days(daysUsed))
+                                pop()
+                            },
+                            style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1
+                            maxLines = 1,
+                            softWrap = false,
+                            modifier = Modifier.weight(1f).basicMarquee(iterations = Int.MAX_VALUE)
+                        )
+                    }
+                    // The way in
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f))
+                            .border(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.16f), CircleShape)
+                            .padding(horizontal = 10.dp, vertical = 9.dp)
+                    ) {
+                        Icon(Icons.Default.Person, contentDescription = null, modifier = Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurface)
+                        Text(
+                            "View Profile",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            modifier = Modifier.weight(1f).padding(start = 8.dp)
                         )
                         Icon(
-                            Icons.Default.OpenInFull,
-                            contentDescription = null,
-                            modifier = Modifier.size(12.dp),
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                            Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null,
+                            modifier = Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurface
                         )
                     }
                 }
@@ -221,23 +322,246 @@ fun RevealFromCard(visible: Boolean, origin: IntRect, content: @Composable () ->
 }
 
 /**
- * The full Profile page: your name (kept on this phone only) and the pages that used to crowd the ⋮ menu.
+ * The full Profile page: who you are in the app (name, active since, plan, streak), a few numbers about
+ * your use, your backup, a way into Settings, and support. Settings itself is unchanged.
  */
 @Composable
 fun ProfileScreen(
     settings: AppSettings,
+    dao: TransactionDao,
+    accounts: List<AccountSummary>,
+    onOpenSettings: () -> Unit,
+    onOpenExportImport: () -> Unit,
+    onOpenRemoveAds: () -> Unit,
     onOpenHelp: () -> Unit,
     onOpenAbout: () -> Unit,
     onClose: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val scheme = MaterialTheme.colorScheme
+    val now = System.currentTimeMillis()
+    val lastBackup = remember { lastExportTime(context) }
+    val adFreeUntil = AdFreePass.until
+
+    // ---- Numbers, read each time the page opens
+    val total by dao.getTotalCount().collectAsState(initial = 0)
+    var streak by remember { mutableStateOf(ProfileStats.Streak(0, 0, 0)) }
+    var history by remember { mutableStateOf<List<AppEvent>>(emptyList()) }
+    var daysUsed by remember { mutableStateOf(0) }
+    LaunchedEffect(total) {
+        daysUsed = withContext(Dispatchers.IO) { ActivityLog.daysUsed(context) }
+        // The streak counts the days you added an entry (from the app's history), not the dates on the entries
+        val (events, days) = withContext(Dispatchers.IO) {
+            ActivityLog.events(context).let { it to AppEvents.entryDays(it) }
+        }
+        history = events
+        streak = ProfileStats.streak(days, ActivityLog.todayNumber())
+    }
+    // The first time the app was opened (from the history), or the phone's own install date if that is earlier
+    val activeSince = listOfNotNull(AppEvents.firstOpened(history), ActivityLog.osFirstInstall(context)).minOrNull()
+        ?: System.currentTimeMillis()
+    val update = rememberUpdateState()
+    var historyOpen by remember { mutableStateOf(false) }
+    // ---- Changing the name
+    var editing by remember { mutableStateOf(false) }
+    var draft by remember { mutableStateOf("") }
+    if (editing) {
+        ManuDialog(
+            visible = true,
+            title = "Your name",
+            confirmText = "Save",
+            onConfirm = {
+                settings.updateDisplayName(draft.trim())
+                editing = false
+            },
+            onDismiss = { editing = false }
+        ) {
+            ManuTextField(
+                value = draft,
+                onValueChange = { draft = it.take(30) },
+                placeholder = { Text("Name", maxLines = 1) },
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
+    }
+
+    // Back closes the update history first, then the Profile page
+    BackHandler(enabled = historyOpen) { historyOpen = false }
+    Box(modifier = modifier.fillMaxSize()) {
+        ManuScaffold(
+            modifier = Modifier,
+            contentPadding = PaddingValues(horizontal = 20.dp),
+            topBar = {
+                ManuTopBar(
+                    title = "Profile",
+                    modifier = Modifier.padding(horizontal = 20.dp),
+                    navigationIcon = Icons.AutoMirrored.Filled.ArrowBack,
+                    onNavigationClick = onClose
+                )
+            }
+        ) { _ ->
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 20.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp)
+            ) {
+                // ---- Who you are
+                Column(
+                    modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Avatar(settings.displayName, 88.dp)
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable { draft = settings.displayName; editing = true }
+                            .padding(horizontal = 10.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            settings.displayName.ifBlank { "Add your name" },
+                            style = MaterialTheme.typography.headlineSmall,
+                            color = if (settings.displayName.isBlank()) scheme.onSurfaceVariant else scheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Icon(Icons.Default.Edit, "Edit name", modifier = Modifier.size(16.dp), tint = scheme.onSurfaceVariant)
+                    }
+                    Text(
+                        "Active since ${SimpleDateFormat("d MMM yyyy", Locale.getDefault()).format(Date(activeSince))}",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = scheme.onSurfaceVariant
+                    )
+                    Text(
+                        "Used on ${ProfileStats.days(daysUsed)} in total",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = scheme.onSurfaceVariant
+                    )
+                    Text(
+                        "Saved on this phone only",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = scheme.onSurfaceVariant
+                    )
+                }
+
+                // ---- Plan and streak
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Min)
+                ) {
+                    StatusCard(
+                        modifier = Modifier.weight(1f).fillMaxHeight(),
+                        // Seeing ads: the "no ads" symbol, as the way to remove them. Ad-free: the crown.
+                        icon = if (adFreeUntil != null) CrownIcon else Icons.Default.Block,
+                        label = "Plan",
+                        value = if (adFreeUntil != null) "Ad-free" else "Free",
+                        detail = if (adFreeUntil != null) ProfileStats.timeLeft(adFreeUntil - now) else "Remove ads for a day",
+                        onClick = onOpenRemoveAds
+                    )
+                    StatusCard(
+                        modifier = Modifier.weight(1f).fillMaxHeight(),
+                        icon = Icons.Default.LocalFireDepartment,
+                        label = "Streak",
+                        value = ProfileStats.days(streak.current),
+                        detail = if (streak.current > 0) "Keep it going" else "Add an entry to start"
+                    )
+                }
+
+                // ---- Your data
+                ManuCard(modifier = Modifier.fillMaxWidth()) {
+                    Column {
+                        ProfileRow(
+                            title = "Last export",
+                            subtitle = when {
+                                lastBackup != null -> "${ProfileStats.ago(now, lastBackup)} · tap to export again"
+                                lastExport(context) != null -> "Tap to export again"
+                                total > 0 -> "Never. Export a copy so your records are safe."
+                                else -> "Nothing to export yet"
+                            },
+                            icon = Icons.Default.ImportExport,
+                            onClick = onOpenExportImport
+                        )
+                        ProfileRow(
+                            title = "Settings",
+                            subtitle = "Accounts, tags, defaults, theme and more",
+                            icon = Icons.Default.Settings,
+                            onClick = onOpenSettings
+                        )
+                    }
+                }
+
+                // ---- The app itself: version and updates
+                ManuCard(modifier = Modifier.fillMaxWidth()) {
+                    Column {
+                        ProfileRow(
+                            title = when (update.status) {
+                                UpdateStatus.AVAILABLE -> "Update available"
+                                UpdateStatus.CHECKING -> "App version"
+                                UpdateStatus.UP_TO_DATE -> "App is up to date"
+                                UpdateStatus.UNKNOWN -> "App version"
+                            },
+                            subtitle = when (update.status) {
+                                UpdateStatus.AVAILABLE -> "${update.current} installed · a new version is ready, tap to update"
+                                UpdateStatus.CHECKING -> "${update.current} · checking for updates…"
+                                UpdateStatus.UP_TO_DATE -> update.current
+                                UpdateStatus.UNKNOWN -> "${update.current} · tap to look on Google Play"
+                            },
+                            icon = Icons.Default.SystemUpdate,
+                            onClick = update.onClick
+                        )
+                        ProfileRow(
+                            title = "App update history",
+                            subtitle = "Every version installed on this phone",
+                            icon = Icons.Default.History,
+                            onClick = { historyOpen = true }
+                        )
+                    }
+                }
+
+                // ---- Support
+                ManuCard(modifier = Modifier.fillMaxWidth()) {
+                    Column {
+                        ProfileRow("Help", null, Icons.AutoMirrored.Filled.Help, onOpenHelp)
+                        ProfileRow("Review app", null, Icons.Default.Star) { reviewApp(context) }
+                        if (FEEDBACK_EMAIL.isNotBlank()) {
+                            ProfileRow("Send feedback", null, Icons.AutoMirrored.Filled.Chat) { sendFeedback(context) }
+                        }
+                        ProfileRow("Privacy policy", null, Icons.Default.Lock) {
+                            runCatching {
+                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(PRIVACY_POLICY_URL)))
+                            }
+                        }
+                        ProfileRow("About", null, Icons.Default.Info, onOpenAbout)
+                    }
+                }
+                Spacer(Modifier.height(16.dp))
+            }
+        }
+        ScreenTransition(visible = historyOpen) {
+            UpdateHistoryScreen(history = history, onClose = { historyOpen = false })
+        }
+    }
+}
+
+/**
+ * A screen listing every version of the app that was installed on this phone, oldest first: the first
+ * install, then Update 1, Update 2 and so on, each with the version it came from, the date and the build.
+ */
+@Composable
+fun UpdateHistoryScreen(history: List<AppEvent>, onClose: () -> Unit) {
+    val scheme = MaterialTheme.colorScheme
+    val steps = AppEvents.versionHistory(history)
+    val fmt = remember { SimpleDateFormat("d MMM yyyy, h:mm a", Locale.getDefault()) }
     ManuScaffold(
-        modifier = modifier,
         contentPadding = PaddingValues(horizontal = 20.dp),
         topBar = {
             ManuTopBar(
-                title = "Profile",
+                title = "App update history",
                 modifier = Modifier.padding(horizontal = 20.dp),
                 navigationIcon = Icons.AutoMirrored.Filled.ArrowBack,
                 onNavigationClick = onClose
@@ -249,65 +573,92 @@ fun ProfileScreen(
                 .fillMaxSize()
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            // ---- You
-            ManuCard(modifier = Modifier.fillMaxWidth()) {
-                Column(
-                    modifier = Modifier.padding(vertical = 14.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(14.dp)
+            if (steps.isEmpty()) {
+                Text("Nothing recorded yet.", style = MaterialTheme.typography.bodyMedium, color = scheme.onSurfaceVariant)
+            }
+            var updates = 0
+            steps.forEach { e ->
+                val title = when (e.kind) {
+                    AppEvents.INSTALL -> "Installed"
+                    AppEvents.REINSTALL -> "Installed again"
+                    else -> "Update ${++updates}"
+                }
+                ManuCard(modifier = Modifier.fillMaxWidth()) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth().padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
-                        Avatar(settings.displayName, 56.dp)
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                settings.displayName.ifBlank { "Your name" },
-                                style = MaterialTheme.typography.titleMedium,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Text(
-                                "Saved on this phone only",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
+                        Text(title, style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            AppEvents.cameFrom(e)?.let { "$it  →  ${e.versionName}" } ?: "Version ${e.versionName}",
+                            style = MaterialTheme.typography.bodyLarge
+                        )
+                        Text(
+                            "${fmt.format(Date(e.time))} · build ${e.versionCode}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = scheme.onSurfaceVariant
+                        )
                     }
-                    ManuTextField(
-                        value = settings.displayName,
-                        onValueChange = { settings.updateDisplayName(it) },
-                        placeholder = { Text("Name", maxLines = 1) },
-                        modifier = Modifier.fillMaxWidth()
-                    )
                 }
             }
+            if (steps.size <= 1) {
+                Text(
+                    "Each new version adds a line here the first time it is opened. Installing again from Android Studio " +
+                            "with the same build number is not a new version, so it does not add one.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = scheme.onSurfaceVariant
+                )
+            }
+            Spacer(Modifier.height(16.dp))
+        }
+    }
+}
 
-            // ---- The pages that used to be in the ⋮ menu
-            ManuCard(modifier = Modifier.fillMaxWidth()) {
-                Column {
-                    MoreRow("Help", Icons.AutoMirrored.Filled.Help, onOpenHelp)
-                    if (FEEDBACK_EMAIL.isNotBlank()) {
-                        MoreRow("Send feedback", Icons.AutoMirrored.Filled.Chat) { sendFeedback(context) }
-                    }
-                    MoreRow("About", Icons.Default.Info, onOpenAbout)
-                }
+
+/** A small card with a status: an icon, what it is about, the value, and one line of detail. */
+@Composable
+private fun StatusCard(
+    icon: ImageVector,
+    label: String,
+    value: String,
+    detail: String,
+    modifier: Modifier = Modifier,
+    onClick: (() -> Unit)? = null
+) {
+    ManuCard(modifier = modifier.then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)) {
+        Column(modifier = Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Icon(icon, null, modifier = Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(label, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
+            Text(value, style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(
+                detail,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                minLines = 2,
+                maxLines = 2
+            )
         }
     }
 }
 
 @Composable
-private fun MoreRow(title: String, icon: ImageVector, onClick: () -> Unit) {
+private fun ProfileRow(title: String, subtitle: String?, icon: ImageVector, onClick: () -> Unit) {
     Row(
         modifier = Modifier.fillMaxWidth().clickable(onClick = onClick).padding(vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
-        Text(title, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.titleMedium)
+            if (subtitle != null) {
+                Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
         Icon(
             Icons.AutoMirrored.Filled.KeyboardArrowRight,
             contentDescription = null,
@@ -334,4 +685,27 @@ private data class RevealShape(val origin: IntRect, val corner: Float, val progr
             )
         )
     }
+}
+
+/**
+ * The crown shown on the Plan card while there are no ads. (Material has no crown, so it is drawn here.)
+ */
+val CrownIcon: ImageVector by lazy {
+    ImageVector.Builder(
+        name = "Crown", defaultWidth = 24.dp, defaultHeight = 24.dp, viewportWidth = 24f, viewportHeight = 24f
+    ).path(fill = androidx.compose.ui.graphics.SolidColor(androidx.compose.ui.graphics.Color.Black)) {
+        moveTo(5f, 16f)
+        lineTo(3f, 6f)
+        lineTo(8.5f, 10f)
+        lineTo(12f, 4f)
+        lineTo(15.5f, 10f)
+        lineTo(21f, 6f)
+        lineTo(19f, 16f)
+        close()
+        moveTo(5f, 18f)
+        horizontalLineTo(19f)
+        verticalLineTo(20f)
+        horizontalLineTo(5f)
+        close()
+    }.build()
 }

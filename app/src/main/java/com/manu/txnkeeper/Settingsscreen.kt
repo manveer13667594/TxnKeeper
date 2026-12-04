@@ -38,7 +38,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.HelpOutline
+import androidx.compose.material.icons.automirrored.filled.Help
 import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.BugReport
 import androidx.compose.material.icons.filled.Close
@@ -404,9 +404,6 @@ private fun MainSettings(
         Spacer(Modifier.height(14.dp))
     }
 
-    // No ads for a few days after watching one video
-    RemoveAdsCard()
-
     SettingsCard {
         SettingsRow(
             title = "Accounts",
@@ -480,7 +477,7 @@ private fun MainSettings(
     }
 
     SettingsCard {
-        SettingsRow(title = "Help", icon = Icons.AutoMirrored.Filled.HelpOutline, onClick = onOpenHelp)
+        SettingsRow(title = "Help", icon = Icons.AutoMirrored.Filled.Help, onClick = onOpenHelp)
         HorizontalDivider()
         SettingsRow(
             title = "Show tutorial",

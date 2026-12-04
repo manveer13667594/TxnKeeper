@@ -79,6 +79,9 @@ dependencies {
     // Ads: AdMob (Google Mobile Ads Next-Gen SDK) and Google's consent form (UMP)
     implementation("com.google.android.libraries.ads.mobile.sdk:ads-mobile-sdk:1.7.0")
     implementation("com.google.android.ump:user-messaging-platform:4.0.0")
+    // Tells the Profile page when a newer version is on Google Play, and starts the update
+    implementation("com.google.android.play:app-update:2.1.0")
+    implementation("com.google.android.play:review:2.0.2")
 //    implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.compose.material3)

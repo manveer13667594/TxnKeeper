@@ -48,6 +48,7 @@ private const val KEY_URI = "uri"
 private const val KEY_NAME = "name"
 private const val KEY_LOCATION = "location"
 private const val KEY_MIME = "mime"
+private const val KEY_AT = "saved_at"
 
 /** A saved export. [location] is the folder in words, for example "Internal storage › Documents". */
 data class ExportedFile(val uri: Uri, val name: String, val location: String, val mime: String)
@@ -73,9 +74,14 @@ fun rememberExport(context: Context, uri: Uri, mime: String, fallbackName: Strin
         .putString(KEY_NAME, file.name)
         .putString(KEY_LOCATION, file.location)
         .putString(KEY_MIME, mime)
+        .putLong(KEY_AT, System.currentTimeMillis())
         .apply()
     return file
 }
+
+/** When the newest export was saved, or null if nothing was exported yet (or it was before this was recorded). */
+fun lastExportTime(context: Context): Long? =
+    context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getLong(KEY_AT, 0L).takeIf { it > 0L }
 
 /** The newest export, or null if nothing was exported yet. */
 fun lastExport(context: Context): ExportedFile? {

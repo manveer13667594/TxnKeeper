@@ -96,6 +96,18 @@ interface TransactionDao {
     @Query("SELECT COUNT(*) FROM transactions")
     fun getTotalCount(): Flow<Int>
 
+    // ------------------------------------------------------------------ the Profile page
+    /** The days that have at least one entry, newest first, as day numbers in the phone's time zone (see ProfileStats). */
+    @Query("SELECT DISTINCT CAST((dateTime / 1000 + :offsetSeconds) / 86400 AS INTEGER) FROM transactions ORDER BY 1 DESC")
+    suspend fun activeDays(offsetSeconds: Int): List<Long>
+
+    /** The date of the oldest transaction, or null when there are none. */
+    @Query("SELECT MIN(dateTime) FROM transactions")
+    suspend fun oldestTransactionTime(): Long?
+
+    @Query("SELECT COUNT(*) FROM transactions WHERE dateTime >= :from AND dateTime < :to")
+    suspend fun countBetween(from: Long, to: Long): Int
+
     // ------------------------------------------------------------------ several transactions at once
     // Used by the list's selection mode (see TransactionSelection.kt). Every list of ids passed in here
     // must stay under SQLite's limit on "?" marks, so callers hand them over in chunks (ID_CHUNK).

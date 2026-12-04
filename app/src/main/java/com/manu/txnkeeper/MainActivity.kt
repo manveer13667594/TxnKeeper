@@ -29,6 +29,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
@@ -72,8 +73,10 @@ import kotlinx.coroutines.withContext
 import com.manu.manudesignsystem.components.ManuFab
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.Alignment
 import com.manu.manudesignsystem.components.ManuScaffold
 import androidx.compose.ui.unit.dp
@@ -227,6 +230,15 @@ fun TxnkeeperApp(
     }
     // true while the home screen's ⋮ menu is open: the screen dims and its ads are hidden
     var homeMenuOpen by remember { mutableStateOf(false) }
+    // true when a page was opened from the home ⋮ menu: closing it brings the dimmed menu back
+    var reopenMenuOnClose by remember { mutableStateOf(false) }
+    val menuPageOpen = showSettings || showHelp || showAbout || showAccounts
+    LaunchedEffect(menuPageOpen) {
+        if (!menuPageOpen && reopenMenuOnClose) {
+            reopenMenuOnClose = false
+            menuReopenSignal++
+        }
+    }
     // The stats chart: what it plots (null = closed), kept after closing so it can slide out
     // Saved, so rotating the phone keeps the Stats page open
     var statsRequest by rememberSaveable(stateSaver = StatsRequestSaver) {
@@ -238,6 +250,27 @@ fun TxnkeeperApp(
     var showSaved by remember { mutableStateOf(false) }
     val savedAd = rememberSavedAdHolder()
 
+    // The app's history (ActivityLog.kt): first open, updates with their versions. On the first run of this
+    // version it also takes, once, the days that already have transactions, so the streak keeps going.
+    LaunchedEffect(Unit) {
+        withContext(Dispatchers.IO) {
+            ActivityLog.recordLaunch(context)
+            ActivityLog.recordOpenDay(context)
+            val offset = java.util.TimeZone.getDefault().getOffset(System.currentTimeMillis()) / 1000
+            runCatching { ActivityLog.seedOnce(context, dao.activeDays(offset)) }
+        }
+    }
+    // Every time the app comes to the front (also after being left open overnight), today is noted as a day used
+    val lifecycleOwner = androidx.compose.ui.platform.LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_START) {
+                scope.launch(Dispatchers.IO) { ActivityLog.recordOpenDay(context) }
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
     // Safety net: there is always at least one account (the database adds it, this covers odd cases)
     LaunchedEffect(Unit) {
         safeWrite(context, null) {
@@ -286,6 +319,13 @@ fun TxnkeeperApp(
         accountFilter ?: settings.validDefaultAccountId(accounts.map { it.id }) ?: form.accountId
 
     var fabVisible by remember { mutableStateOf(true) }
+    // Which of the camera / + / mic buttons is in focus (the + whenever you are on the home screen)
+    var dockFocus by remember { mutableStateOf(DOCK_ADD) }
+    // A swipe from the home screen in progress (-1..1, positive = towards the camera, negative = towards voice
+    // entry): the page follows the finger, and the dock's bubble moves with it. 0 = no swipe.
+    var peek by remember { mutableStateOf(0f) }
+    // true while a finished swipe hands over to the real page, which then opens without its own animation
+    var instantOpen by remember { mutableStateOf(false) }
     // Where the + button is, so the list can keep its ads out from under it
     var fabBounds by remember { mutableStateOf<Rect?>(null) }
     // true while transactions are selected in the list: the + button and the swipe shortcuts step aside
@@ -424,12 +464,14 @@ fun TxnkeeperApp(
 
     fun openCamera() {
         tourTargets.tried(TourTarget.SCAN)
+        dockFocus = DOCK_CAMERA
         focusManager.clearFocus()
         showCamera = true
     }
 
     fun openVoice() {
         tourTargets.tried(TourTarget.VOICE)
+        dockFocus = DOCK_VOICE
         focusManager.clearFocus()
         showVoice = true
     }
@@ -439,6 +481,7 @@ fun TxnkeeperApp(
     LaunchedEffect(widgetAction) {
         val action = widgetAction ?: return@LaunchedEffect
         // Close anything else that is open on top of the list
+        reopenMenuOnClose = false
         showCamera = false
         showSettings = false
         showAccounts = false
@@ -496,6 +539,11 @@ fun TxnkeeperApp(
     BackHandler(enabled = showSaved) { showSaved = false }
 
     // The + button, and "Add more" after saving
+    // Back on the home screen: the + is in focus again
+    LaunchedEffect(showAdd, showCamera, showVoice) {
+        if (!showAdd && !showCamera && !showVoice) dockFocus = DOCK_ADD
+    }
+
     fun openAddPage() {
         // A blank form starts from your defaults (Settings > Defaults)
         if (form.isBlank) form.useDefaults()
@@ -552,6 +600,7 @@ fun TxnkeeperApp(
     // "Show tutorial" (Settings and Help): back to the home screen, where the tutorial happens
     fun showTutorial() {
         focusManager.clearFocus()
+        reopenMenuOnClose = false
         showHelp = false
         showSettings = false
         fabVisible = true
@@ -594,7 +643,8 @@ fun TxnkeeperApp(
                     if (homeMenuOpen) 6.dp else 0.dp, label = "homeBlur"
                 )
                 ManuScaffold(
-                    modifier = Modifier.blur(homeBlur),
+                    // Only while the menu is open: blur(0.dp) would still wrap the whole screen in a clipping layer
+                    modifier = if (homeBlur > 0.dp) Modifier.blur(homeBlur) else Modifier,
                     snackbarHost = {
                         ManuSnackbar(
                             message = snackbarMessage ?: "",
@@ -609,9 +659,24 @@ fun TxnkeeperApp(
                         modifier = Modifier
                             .fillMaxSize()
                             // Left to right opens the camera, right to left opens voice entry
-                            .swipeHorizontally(
-                                onLeft = { if (!selecting) openVoice() },
-                                onRight = { if (!selecting) openCamera() }
+                            .swipePeek(
+                                enabled = !selecting,
+                                onDrag = { peek = it },
+                                onRelease = { direction ->
+                                    scope.launch {
+                                        val settle = androidx.compose.animation.core.Animatable(peek)
+                                        settle.animateTo(direction.toFloat(), androidx.compose.animation.core.tween(if (direction != 0) 160 else 200)) {
+                                            peek = value
+                                        }
+                                        if (direction != 0) {
+                                            instantOpen = true
+                                            if (direction > 0) openCamera() else openVoice()
+                                            kotlinx.coroutines.delay(90)
+                                            instantOpen = false
+                                        }
+                                        peek = 0f
+                                    }
+                                }
                             )
                     ) {
                         TransactionsScreen(
@@ -622,18 +687,21 @@ fun TxnkeeperApp(
                             onAccountChange = { accountFilter = it },
                             onOpenSettings = {
                                 settingsStart = SettingsStart.LIST
+                                reopenMenuOnClose = true
                                 showSettings = true
                             },
                             onOpenExportImport = {
                                 settingsStart = SettingsStart.EXPORT_IMPORT
+                                reopenMenuOnClose = true
                                 showSettings = true
                             },
                             onOpenRemoveAds = {
                                 settingsStart = SettingsStart.REMOVE_ADS
+                                reopenMenuOnClose = true
                                 showSettings = true
                             },
-                            onOpenHelp = { showHelp = true },
-                            onOpenAbout = { showAbout = true },
+                            onOpenHelp = { reopenMenuOnClose = true; showHelp = true },
+                            onOpenAbout = { reopenMenuOnClose = true; showAbout = true },
                             onOpenProfile = { place ->
                                 profileOrigin = place
                                 showProfile = true
@@ -647,6 +715,7 @@ fun TxnkeeperApp(
                             },
                             onScrollDirection = { fabVisible = it },
                             addButtonBounds = { if (fabVisible && !selecting) fabBounds else null },
+                            fabShown = fabVisible && !selecting,
                             onSelectionModeChange = { selecting = it },
                             searchRequested = searchRequested,
                             isOnTop = !showAdd && !showSaved && !showCamera && !showVoice && !showSettings &&
@@ -656,25 +725,40 @@ fun TxnkeeperApp(
                             runInTransaction = { block -> database.withTransaction { block() } }
                         )
 
-                        // Floating + button: opens the Add transaction page. It slips away while you
-                        // scroll down the list, so it never covers a row, and returns on scroll up.
+                        // Floating buttons at the bottom centre: camera (scan a receipt) on the left, + (add by hand)
+                        // in the middle, mic (voice entry) on the right. They slip away while you scroll down
+                        // the list, so they never cover a row (the "back to top" arrow takes their place),
+                        // and return on scroll up.
                         AnimatedVisibility(
                             visible = fabVisible && !selecting,
                             enter = fadeIn() + scaleIn(),
                             exit = fadeOut() + scaleOut(),
                             modifier = Modifier
-                                .align(Alignment.BottomEnd)
-                                .padding(end = 20.dp, bottom = 16.dp)
+                                .align(Alignment.BottomCenter)
+                                .padding(bottom = 16.dp)
                                 // Measured outside the grow / shrink animation, so it is the full size
                                 .onGloballyPositioned { if (it.size.width > 0) fabBounds = it.boundsInRoot() }
-                                .tourTarget(TourTarget.ADD)
                         ) {
-                            ManuFab(
-                                onClick = {
-                                    tourTargets.tried(TourTarget.ADD)
-                                    openAddPage()
+                            QuickDock(
+                                focused = dockFocus,
+                                drag = if (peek != 0f) -peek else null,
+                                addSlotModifier = Modifier.tourTarget(TourTarget.ADD),
+                                onSelect = { slot ->
+                                    // The bubble slides to the chosen button first, then its page opens
+                                    dockFocus = slot
+                                    scope.launch {
+                                        kotlinx.coroutines.delay(if (slot == DOCK_ADD) 0L else 200L)
+                                        when (slot) {
+                                            DOCK_CAMERA -> openCamera()
+                                            DOCK_VOICE -> openVoice()
+                                            else -> {
+                                                tourTargets.tried(TourTarget.ADD)
+                                                openAddPage()
+                                            }
+                                        }
+                                    }
                                 }
-                            ) { Icon(Icons.Default.Add, contentDescription = "Add transaction") }
+                            )
                         }
                     }
                 }
@@ -727,6 +811,7 @@ fun TxnkeeperApp(
                                         }
                                     }
                                 ) return@launch
+                                if (entities.isNotEmpty()) withContext(Dispatchers.IO) { ActivityLog.recordEntry(context) }
                                 DebugDataLog.markSavedAll(entities)   // debug builds only
                                 val account = form.accountId
                                 form.reset()
@@ -748,6 +833,7 @@ fun TxnkeeperApp(
                                 // If saving fails the form stays open with everything the user typed
                                 if (!safeWrite(context, "save the transaction") { dao.insertWithTags(entity, tagIds, items) }) return@launch
                                 if (unusedImage != null) ReceiptStore.delete(context, unusedImage)
+                                withContext(Dispatchers.IO) { ActivityLog.recordEntry(context) }
                                 DebugDataLog.markSaved(entity, debugEntry)
                                 if (stay) {
                                     // Save & next: the next spoken entry, or an empty form
@@ -816,6 +902,20 @@ fun TxnkeeperApp(
                 RevealFromCard(visible = showProfile, origin = profileOrigin) {
                     ProfileScreen(
                         settings = settings,
+                        dao = dao,
+                        accounts = accounts,
+                        onOpenSettings = {
+                            settingsStart = SettingsStart.LIST
+                            showSettings = true
+                        },
+                        onOpenExportImport = {
+                            settingsStart = SettingsStart.EXPORT_IMPORT
+                            showSettings = true
+                        },
+                        onOpenRemoveAds = {
+                            settingsStart = SettingsStart.REMOVE_ADS
+                            showSettings = true
+                        },
                         onOpenHelp = { showHelp = true },
                         onOpenAbout = { showAbout = true },
                         onClose = { closeProfile() }
@@ -880,7 +980,14 @@ fun TxnkeeperApp(
                 // ---------------- Camera slides in over everything from the left (the swipe that opens it
                 // goes left to right) and leaves the same way. The camera itself starts only once the
                 // slide has finished, so starting it never makes the animation stutter.
-                ScreenTransition(visible = showCamera, enter = CameraEnter, exit = CameraExit) {
+                // The page following the finger during a swipe (the real page replaces it when the swipe ends)
+                SwipePeekPanel(peek)
+
+                ScreenTransition(
+                    visible = showCamera,
+                    enter = if (instantOpen) androidx.compose.animation.EnterTransition.None else CameraEnter,
+                    exit = CameraExit
+                ) {
                     CameraScreen(
                         isOpen = showCamera,
                         enterFinished = transition.currentState == EnterExitState.Visible,
@@ -894,7 +1001,10 @@ fun TxnkeeperApp(
                 }
 
                 // ---------------- Voice entry, over everything
-                ScreenTransition(visible = showVoice) {
+                ScreenTransition(
+                    visible = showVoice,
+                    enter = if (instantOpen) androidx.compose.animation.EnterTransition.None else ScreenEnter
+                ) {
                     VoiceScreen(
                         showTips = settings.voiceTips,
                         autoListen = settings.voiceAutoListen,

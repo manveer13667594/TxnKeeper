@@ -69,7 +69,9 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.filled.WbSunny
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Badge
@@ -142,7 +144,9 @@ import com.manu.manudesignsystem.theme.ManuDesignSystem
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Share
-import androidx.compose.material.icons.filled.StarOutline
+import androidx.compose.material.icons.filled.RemoveCircle
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.automirrored.filled.Chat
 import androidx.compose.material.icons.automirrored.filled.Help
 import androidx.compose.material.icons.filled.AccountCircle
@@ -235,6 +239,8 @@ fun TransactionsScreen(
     onScrollDirection: (Boolean) -> Unit = {},
     /** Where the + button is on screen, or null while it is not shown. List ads stay clear of it. */
     addButtonBounds: () -> Rect? = { null },
+    /** true while the floating camera / + / mic buttons show: the "back to top" arrow then stays hidden. */
+    fabShown: Boolean = true,
     /** true while rows are selected: the caller hides the + button and the swipe shortcuts. */
     onSelectionModeChange: (Boolean) -> Unit = {},
     /** true when something outside (the widget's search icon) asks for the search box to open. */
@@ -251,9 +257,46 @@ fun TransactionsScreen(
 ) {
     val context = LocalContext.current
     var menuOpen by remember { mutableStateOf(false) }
+    val update = rememberUpdateState()
+    // The theme in use right now (the system's, when the setting follows it)
+    val isDark = when (settings.themeMode) {
+        ThemeMode.SYSTEM -> androidx.compose.foundation.isSystemInDarkTheme()
+        ThemeMode.LIGHT -> false
+        ThemeMode.DARK -> true
+    }
     LaunchedEffect(menuOpen) { onMenuVisibleChange(menuOpen) }
     // true when the menu opened by itself because the Profile page was closed (its card is then there at once)
     var menuFromProfile by remember { mutableStateOf(false) }
+    // true for a moment after the theme item is tapped: the menu's own "close" is ignored
+    var keepMenuOpen by remember { mutableStateOf(false) }
+    // Changing the name from the pencil on the profile card (the menu comes back afterwards)
+    var editingName by remember { mutableStateOf(false) }
+    var nameDraft by remember { mutableStateOf("") }
+    if (editingName) {
+        com.manu.manudesignsystem.components.ManuDialog(
+            visible = true,
+            title = "Your name",
+            confirmText = "Save",
+            onConfirm = {
+                settings.updateDisplayName(nameDraft.trim())
+                editingName = false
+                menuFromProfile = true
+                menuOpen = true
+            },
+            onDismiss = {
+                editingName = false
+                menuFromProfile = true
+                menuOpen = true
+            }
+        ) {
+            ManuTextField(
+                value = nameDraft,
+                onValueChange = { nameDraft = it.take(30) },
+                placeholder = { Text("Name", maxLines = 1) },
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
+    }
     LaunchedEffect(reopenMenuSignal) { if (reopenMenuSignal > 0) { menuFromProfile = true; menuOpen = true } }
     androidx.compose.runtime.DisposableEffect(Unit) { onDispose { onMenuVisibleChange(false) } }
     val scope = rememberCoroutineScope()
@@ -407,7 +450,7 @@ fun TransactionsScreen(
     // Keeps the floating buttons off the list ads (see AdClearance.kt)
     val adClearance = rememberAdClearance(listState, adsShown = showListAds && !adsCovered && !selectionMode)
     var topButtonBounds by remember { mutableStateOf<Rect?>(null) }
-    val topButtonShown = showScrollTop && groups.isNotEmpty()
+    val topButtonShown = showScrollTop && groups.isNotEmpty() && !fabShown
     LaunchedEffect(adClearance, topButtonShown) {
         snapshotFlow { addButtonBounds() to topButtonBounds }.collect { (add, top) ->
             adClearance.addButton = add?.toAdBox()
@@ -711,27 +754,61 @@ fun TransactionsScreen(
                         }
                         ManuDropdownMenu(
                             expanded = menuOpen,
-                            onDismissRequest = { menuOpen = false },
+                            onDismissRequest = {
+                                // Changing the theme keeps the menu (and the dimmed screen) where it is
+                                if (keepMenuOpen) keepMenuOpen = false else menuOpen = false
+                            },
                             items = listOfNotNull(
                                 ManuMenuItem(
                                     label = "Export & import",
                                     leadingIcon = { Icon(Icons.Default.ImportExport, null) },
                                     onClick = onOpenExportImport
                                 ),
+                                // Dark mode shows the sun (tap for light), light mode the moon (tap for dark)
                                 ManuMenuItem(
-                                    label = "Remove ads",
-                                    leadingIcon = { Icon(Icons.Default.Block, null) },
-                                    onClick = onOpenRemoveAds
+                                    label = if (isDark) "Light mode" else "Dark mode",
+                                    leadingIcon = {
+                                        Icon(if (isDark) Icons.Default.WbSunny else Icons.Default.DarkMode, null)
+                                    },
+                                    onClick = {
+                                        settings.updateThemeMode(if (isDark) ThemeMode.LIGHT else ThemeMode.DARK)
+                                        // The menu closes after a tap by itself; put it straight back, with the card in place
+                                        keepMenuOpen = true
+                                        menuFromProfile = true
+                                        scope.launch {
+                                            menuOpen = true
+                                            kotlinx.coroutines.delay(300)
+                                            keepMenuOpen = false
+                                        }
+                                    }
+                                ),
+                                ManuMenuItem(
+                                    label = "Help",
+                                    leadingIcon = { Icon(Icons.AutoMirrored.Filled.Help, null) },
+                                    onClick = onOpenHelp
                                 ),
                                 ManuMenuItem(
                                     label = "Review app",
-                                    leadingIcon = { Icon(Icons.Default.StarOutline, null) },
-                                    onClick = { reviewApp(context) }
+                                    leadingIcon = { Icon(Icons.Default.Star, null) },
+                                    onClick = { reviewApp(context) { menuFromProfile = true; menuOpen = true } }
                                 ),
                                 ManuMenuItem(
                                     label = "Settings",
                                     leadingIcon = { Icon(Icons.Default.Settings, "Settings") },
                                     onClick = onOpenSettings
+                                ),
+                                // The two that come and go are last, so the others never move
+                                // Only while Google Play has a newer version waiting
+                                if (update.status == UpdateStatus.AVAILABLE) ManuMenuItem(
+                                    label = "Update available",
+                                    leadingIcon = { Icon(Icons.Default.SystemUpdate, null) },
+                                    onClick = update.onClick
+                                ) else null,
+                                // Nothing to remove while ads are already off
+                                if (AdFreePass.isActive) null else ManuMenuItem(
+                                    label = "Remove ads",
+                                    leadingIcon = { Icon(Icons.Default.RemoveCircle, null) },
+                                    onClick = onOpenRemoveAds
                                 )
                             ),
                         )
@@ -739,6 +816,11 @@ fun TransactionsScreen(
                         if (menuOpen) MenuProfileCard(
                             name = settings.displayName,
                             instant = menuFromProfile,
+                            onEditName = {
+                                nameDraft = settings.displayName
+                                menuOpen = false
+                                editingName = true
+                            },
                             onClick = { place -> menuOpen = false; onOpenProfile(place) }
                         )
                     }
@@ -802,7 +884,7 @@ fun TransactionsScreen(
             // [withAd]: the banner between the balance card and the transaction count (in the list only)
             val totalsHeader: @Composable (withAd: Boolean) -> Unit = { withAd ->
                 // Hidden while searching, so the results start right under the search box
-                AnimatedVisibility(visible = !searchOpen) {
+                if (!searchOpen) {
                     TotalsCard(
                         totals, balance, balanceLabel, sparkline, trendWindow.second,
                         modifier = Modifier.clickable {
@@ -1190,11 +1272,11 @@ fun TransactionsScreen(
 // --------------------------------------------------------------- pieces
 
 /**
- * A small round "back to top" arrow at the bottom right, shown while the list is scrolled down
+ * A small round "back to top" arrow at the bottom centre, shown while the list is scrolled down
  * (so after loading thousands of rows you do not have to scroll all the way back up).
  *
- * It sits at the bottom centre of the screen, 16 dp from the bottom edge (the + button is at the
- * bottom right). Call it inside a Box and pass Modifier.align(Alignment.BottomCenter) in [modifier].
+ * It sits at the bottom centre of the screen, 16 dp from the bottom edge, where the camera / + / mic
+ * buttons are while they show (the two never show together). Call it inside a Box and pass Modifier.align(Alignment.BottomCenter) in [modifier].
  */
 @Composable
 private fun ScrollToTopButton(
