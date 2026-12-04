@@ -30,6 +30,15 @@ fun parsePaise(text: String): Long? {
     return if (paise.abs() <= BigDecimal.valueOf(MAX_PAISE)) paise.toLong() else null
 }
 
+/** What to say when an amount is above [MAX_PAISE]. */
+const val AMOUNT_TOO_LARGE = "Amount too large. The maximum is ₹10,00,00,00,00,000."
+
+/** True when [text] is a number, but above the largest amount accepted (commas are ignored). */
+fun isAmountTooLarge(text: String): Boolean {
+    val number = text.replace(",", "").trim().toBigDecimalOrNull() ?: return false
+    return number > BigDecimal.valueOf(MAX_PAISE, 2)
+}
+
 /**
  * Rupees as a Double (what the OCR / voice parsers and the filter boxes produce) -> paise.
  * Values beyond the limit are clamped to +/- [MAX_PAISE], which keeps "amount above 1e30" meaningful.

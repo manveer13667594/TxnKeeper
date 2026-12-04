@@ -4,6 +4,7 @@ import androidx.room.Database
 import androidx.room.RoomDatabase
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
+import com.manu.txnkeeper.MAX_PAISE
 
 @Database(
     entities = [
@@ -167,5 +168,23 @@ val SEED_DEFAULT_ACCOUNT = object : RoomDatabase.Callback() {
                     "VALUES (1, '$DEFAULT_ACCOUNT_NAME', 'BANK', 0)"
         )
         seedDefaultTags(db)
+    }
+}
+
+/**
+ * Brings amounts above [MAX_PAISE] down to it, every time the database is opened. Older versions let
+ * a bill with a huge quantity be saved with the largest number a Long can hold; adding that to any
+ * other amount overflows SQLite's SUM, so the app closed on every start. Running this before anything
+ * is read lets the app open again, and the entry can then be edited or deleted. Normal data is not
+ * touched.
+ */
+val REPAIR_OVERSIZED_AMOUNTS = object : RoomDatabase.Callback() {
+    override fun onOpen(db: SupportSQLiteDatabase) {
+        db.execSQL("UPDATE `transactions` SET `amountPaise` = $MAX_PAISE WHERE `amountPaise` > $MAX_PAISE")
+        db.execSQL(
+            "UPDATE `transaction_items` SET `quantity` = 1, " +
+                    "`unitPricePaise` = MIN(`unitPricePaise`, $MAX_PAISE) " +
+                    "WHERE `unitPricePaise` > $MAX_PAISE OR `quantity` * `unitPricePaise` > $MAX_PAISE"
+        )
     }
 }

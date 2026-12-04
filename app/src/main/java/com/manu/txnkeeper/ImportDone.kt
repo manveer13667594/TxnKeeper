@@ -8,7 +8,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -38,7 +37,6 @@ import androidx.compose.ui.window.DialogProperties
 import com.manu.manudesignsystem.components.ManuButton
 import com.manu.manudesignsystem.components.ManuCard
 import com.manu.manudesignsystem.components.ManuOutlineButton
-import com.manu.manudesignsystem.components.ManuTextButton
 import com.manu.manudesignsystem.theme.ManuDesignSystem
 import com.manu.txnkeeper.ui.theme.IncomeColor
 
@@ -66,11 +64,11 @@ private fun outcomeIcon(outcome: ImportOutcome): Pair<ImageVector, Color> = when
 }
 
 /**
- * Shown after a file is picked. It stays until the user closes it. [onViewTransactions] is offered
- * only when the import changed something.
+ * Shown after a file is picked. It stays until the user closes it. When transactions were added,
+ * "See imported transactions" shows them all as a table.
  */
 @Composable
-fun ImportDialog(progress: ImportProgress, onDone: () -> Unit, onViewTransactions: () -> Unit) {
+fun ImportDialog(progress: ImportProgress, onDone: () -> Unit) {
     val working = progress is ImportProgress.Working
     Dialog(
         onDismissRequest = { if (!working) onDone() },
@@ -92,20 +90,21 @@ fun ImportDialog(progress: ImportProgress, onDone: () -> Unit, onViewTransaction
                     Text("Importing…", style = MaterialTheme.typography.titleMedium)
                 }
 
-                is ImportProgress.Done -> ImportResultContent(progress, onDone, onViewTransactions)
+                is ImportProgress.Done -> ImportResultContent(progress, onDone)
             }
         }
     }
 }
 
 @Composable
-private fun ImportResultContent(done: ImportProgress.Done, onDone: () -> Unit, onViewTransactions: () -> Unit) {
+private fun ImportResultContent(done: ImportProgress.Done, onDone: () -> Unit) {
     val report = done.report
     val result = done.result
     val (icon, tint) = outcomeIcon(report.outcome)
-    val changed = report.outcome == ImportOutcome.ADDED
     val table = result?.fileTable
+    val addedTable = result?.addedTable
     var viewing by remember { mutableStateOf(false) }
+    var viewingAdded by remember { mutableStateOf(false) }
 
     Column(
         modifier = Modifier.padding(24.dp),
@@ -193,15 +192,15 @@ private fun ImportResultContent(done: ImportProgress.Done, onDone: () -> Unit, o
             }
         }
 
-        if (changed) {
-            ManuButton(modifier = Modifier.fillMaxWidth(), onClick = onViewTransactions) { Text("See imported transactions") }
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.Center,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                if (table != null) ManuTextButton(onClick = { viewing = true }) { Text("View file") }
-                ManuTextButton(onClick = onDone) { Text("Done") }
+        if (addedTable != null) {
+            ManuButton(modifier = Modifier.fillMaxWidth(), onClick = { viewingAdded = true }) {
+                Text("See imported transactions")
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(ManuDesignSystem.spacing.sm)) {
+                if (table != null) ManuOutlineButton(modifier = Modifier.weight(1f), onClick = { viewing = true }) {
+                    Text("View file", maxLines = 1)
+                }
+                ManuOutlineButton(modifier = Modifier.weight(1f), onClick = onDone) { Text("Done", maxLines = 1) }
             }
         } else {
             // Even when nothing was added (or the file was refused) the file can be looked at, to see why
@@ -209,15 +208,18 @@ private fun ImportResultContent(done: ImportProgress.Done, onDone: () -> Unit, o
             ManuButton(modifier = Modifier.fillMaxWidth(), onClick = onDone) { Text("Done") }
         }
         if (viewing && table != null) CsvViewerDialog("Imported file", table, onClose = { viewing = false })
+        if (viewingAdded && addedTable != null) {
+            CsvViewerDialog("Imported transactions", addedTable, onClose = { viewingAdded = false })
+        }
     }
 }
 
 private const val CARD_ROWS = 5
 
 /**
- * Under the Import button, so the result stays after the popup is closed. It lists the transactions
- * that were just added (the first few, and "See all"), so they can be found without searching the
- * transaction list. [onOpenList] goes to that list.
+ * Under the Import button, so the result stays after the popup is closed. It lists the first few
+ * transactions that were just added; "See imported transactions" shows them all as a table, so they
+ * can be found without searching the transaction list. [onOpenList] goes to that list.
  */
 @Composable
 fun LastImportCard(
@@ -228,14 +230,15 @@ fun LastImportCard(
 ) {
     val report = done.report
     val added = done.result?.addedSample.orEmpty()
-    var seeAll by remember { mutableStateOf(false) }
+    val addedTable = done.result?.addedTable
     val fileTable = done.result?.fileTable
     var viewing by remember { mutableStateOf(false) }
+    var viewingAdded by remember { mutableStateOf(false) }
     val (icon, tint) = outcomeIcon(report.outcome)
     ManuCard(modifier = modifier.fillMaxWidth()) {
         Column(
             modifier = Modifier.padding(vertical = ManuDesignSystem.spacing.sm),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -250,7 +253,6 @@ fun LastImportCard(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
-                ManuTextButton(onClick = onDetails) { Text("Details") }
             }
             if (added.isNotEmpty()) {
                 Text(
@@ -259,37 +261,28 @@ fun LastImportCard(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 added.take(CARD_ROWS).forEach { PreviewRow(it) }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    val total = done.result?.imported ?: added.size
-                    if (total > CARD_ROWS) ManuTextButton(onClick = { seeAll = true }) { Text("See all $total") }
-                    ManuTextButton(onClick = onOpenList) { Text("Open transaction list") }
+            }
+            if (addedTable != null) {
+                ManuButton(modifier = Modifier.fillMaxWidth(), onClick = { viewingAdded = true }) {
+                    Text("See imported transactions")
                 }
             }
-            if (fileTable != null) ManuTextButton(onClick = { viewing = true }) { Text("View whole file as table") }
+            Row(horizontalArrangement = Arrangement.spacedBy(ManuDesignSystem.spacing.sm)) {
+                ManuOutlineButton(modifier = Modifier.weight(1f), onClick = onDetails) { Text("Details", maxLines = 1) }
+                if (fileTable != null) ManuOutlineButton(modifier = Modifier.weight(1f), onClick = { viewing = true }) {
+                    Text("View file", maxLines = 1)
+                }
+            }
+            if (report.outcome == ImportOutcome.ADDED) {
+                ManuOutlineButton(modifier = Modifier.fillMaxWidth(), onClick = onOpenList) {
+                    Text("Open transaction list")
+                }
+            }
         }
     }
 
     if (viewing && fileTable != null) CsvViewerDialog("Imported file", fileTable, onClose = { viewing = false })
-
-    if (seeAll) {
-        val total = done.result?.imported ?: added.size
-        androidx.compose.material3.AlertDialog(
-            onDismissRequest = { seeAll = false },
-            confirmButton = { ManuTextButton(onClick = { seeAll = false }) { Text("Close") } },
-            title = { Text(if (total == 1) "1 transaction imported" else "$total transactions imported") },
-            text = {
-                androidx.compose.foundation.lazy.LazyColumn {
-                    items(added.size) { i -> PreviewRow(added[i]) }
-                    if (total > added.size) item {
-                        Text(
-                            "…and ${total - added.size} older ones",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(top = 8.dp)
-                        )
-                    }
-                }
-            }
-        )
+    if (viewingAdded && addedTable != null) {
+        CsvViewerDialog("Imported transactions", addedTable, onClose = { viewingAdded = false })
     }
 }

@@ -3,20 +3,10 @@ package com.manu.txnkeeper
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.size
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Mic
-import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
@@ -62,21 +52,20 @@ fun Modifier.swipePeek(
 }
 
 /**
- * What shows under the finger while a swipe from the home screen is in progress: a panel of the page
- * it opens (the camera from the left, voice entry from the right), sliding in with the finger.
- * [peek] is what [swipePeek] reports. The real page takes over, with no animation of its own, once
- * the swipe is finished.
+ * What shows under the finger while a swipe from the home screen is in progress: the page it opens
+ * (the camera from the left, voice entry from the right), sliding in with the finger. It is the real
+ * screen, only switched off (no camera, no microphone), so nothing changes when the swipe finishes
+ * and the working page takes over.
  */
 @Composable
-fun SwipePeekPanel(peek: Float) {
+fun SwipePeekPanel(peek: Float, showTips: Boolean) {
     if (peek == 0f) return
     val camera = peek > 0f
-    val shown = abs(peek)
     // A shade over the home screen that deepens as the page arrives
     Box(
         Modifier
             .fillMaxSize()
-            .background(Color.Black.copy(alpha = 0.35f * shown))
+            .background(Color.Black.copy(alpha = 0.35f * abs(peek)))
     )
     Box(
         modifier = Modifier
@@ -84,22 +73,23 @@ fun SwipePeekPanel(peek: Float) {
             .graphicsLayer {
                 translationX = if (camera) -size.width + peek * size.width else size.width + peek * size.width
             }
-            .background(if (camera) Color.Black else MaterialTheme.colorScheme.background),
-        contentAlignment = Alignment.Center
     ) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            if (camera) {
-                Icon(AppIcons.CameraAlt, contentDescription = null, tint = Color.White, modifier = Modifier.size(56.dp))
-                Spacer(Modifier.height(12.dp))
-                Text("Scan receipt", color = Color.White, style = MaterialTheme.typography.titleMedium)
-            } else {
-                Icon(
-                    Icons.Default.Mic, contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(56.dp)
-                )
-                Spacer(Modifier.height(12.dp))
-                Text("Add by voice", color = MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.titleMedium)
-            }
-        }
+        PeekPage(camera = camera, showTips = showTips)
+    }
+}
+
+/** Kept apart so the page is not redrawn from scratch on every movement of the finger. */
+@Composable
+private fun PeekPage(camera: Boolean, showTips: Boolean) {
+    if (camera) {
+        CameraScreen(
+            onClose = {},
+            onPhotoSaved = {},
+            onImageReady = {},
+            isOpen = false,          // no Back handling, status bar left alone
+            enterFinished = false    // the camera is not started and permission is not asked
+        )
+    } else {
+        VoiceScreen(onClose = {}, onHeard = {}, showTips = showTips, preview = true)
     }
 }

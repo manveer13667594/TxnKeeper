@@ -514,7 +514,7 @@ fun AddTransactionScreen(
 
     // With bill items, the amount is their total
     LaunchedEffect(form.items) {
-        if (form.items.hasValidItems()) form.amount = formatAmountPaise(form.items.validTotalPaise())
+        if (form.items.hasValidItems() && !form.items.billTooLarge()) form.amount = formatAmountPaise(form.items.validTotalPaise())
     }
 
     // A recording with several entries: suggest tags for each entry once, then you can change them per entry
@@ -895,7 +895,11 @@ fun AddTransactionScreen(
                                         // The bad entry is now on screen: say what is wrong under its own fields
                                         val v = parsePaise(form.amount.replace(",", "").trim())
                                         titleError = if (form.title.isBlank()) "Entry $badNumber: enter a title." else null
-                                        amountError = if (v == null || v <= 0) "Entry $badNumber: enter a valid amount." else null
+                                        amountError = when {
+                                            isAmountTooLarge(form.amount) -> "Entry $badNumber: $AMOUNT_TOO_LARGE"
+                                            v == null || v <= 0 -> "Entry $badNumber: enter a valid amount."
+                                            else -> null
+                                        }
                                         try {
                                             (if (titleError != null) titleFocus else amountFocus).requestFocus()
                                         } catch (e: Exception) {
@@ -915,6 +919,12 @@ fun AddTransactionScreen(
                                     )
                                     return
                                 }
+                                // Checked first: a line that is too large must not be dropped quietly
+                                if (!form.inBatch && form.items.billTooLarge()) {
+                                    itemsError = AMOUNT_TOO_LARGE
+                                    focusManager.clearFocus()
+                                    return
+                                }
                                 if (!form.inBatch && form.items.isNotEmpty() && !form.items.hasValidItems()) {
                                     itemsError = "Add a price to at least one item, or remove the items."
                                     return
@@ -925,7 +935,11 @@ fun AddTransactionScreen(
                                 else parsePaise(form.amount.replace(",", "").trim())
                                 if (form.title.isBlank() || value == null || value <= 0) {
                                     titleError = if (form.title.isBlank()) "Enter a title." else null
-                                    amountError = if (value == null || value <= 0) "Enter a valid amount." else null
+                                    amountError = when {
+                                        !billed && isAmountTooLarge(form.amount) -> AMOUNT_TOO_LARGE
+                                        value == null || value <= 0 -> "Enter a valid amount."
+                                        else -> null
+                                    }
                                     // Take the person to the first field that needs fixing
                                     try {
                                         (if (titleError != null) titleFocus else amountFocus).requestFocus()

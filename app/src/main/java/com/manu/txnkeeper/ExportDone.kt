@@ -35,11 +35,10 @@ import androidx.compose.ui.window.DialogProperties
 import com.manu.manudesignsystem.components.ManuButton
 import com.manu.manudesignsystem.components.ManuCard
 import com.manu.manudesignsystem.components.ManuOutlineButton
-import com.manu.manudesignsystem.components.ManuTextButton
 import com.manu.manudesignsystem.theme.ManuDesignSystem
 
 /*
- * What happens after an export: the "Exporting… / Exported" popup with Open, Share and Done, and the
+ * What happens after an export: the "Exporting… / Exported" popup with View, Open, Share and Done, and the
  * "Last export" card that helps to find the file again later.
  */
 
@@ -219,18 +218,8 @@ fun ExportDialog(progress: ExportProgress, onDone: () -> Unit) {
                         Text("Exported", style = MaterialTheme.typography.titleLarge)
                         Text(progress.summary, style = MaterialTheme.typography.bodyMedium)
                         FileDetails(progress.file)
-                        Row(horizontalArrangement = Arrangement.spacedBy(ManuDesignSystem.spacing.sm)) {
-                            ViewTableButton(progress.file, Modifier.weight(1f))
-                            ManuOutlineButton(
-                                modifier = Modifier.weight(1f),
-                                onClick = { openExport(context, progress.file) }
-                            ) { Text("Open", maxLines = 1) }
-                            ManuOutlineButton(
-                                modifier = Modifier.weight(1f),
-                                onClick = { shareExport(context, progress.file) }
-                            ) { Text("Share", maxLines = 1) }
-                        }
-                        ManuButton(modifier = Modifier.fillMaxWidth(), onClick = onDone) { Text("Done") }
+                        FileActions(progress.file)
+                        ManuOutlineButton(modifier = Modifier.fillMaxWidth(), onClick = onDone) { Text("Done") }
                     }
 
                     is ExportProgress.Failed -> {
@@ -247,7 +236,6 @@ fun ExportDialog(progress: ExportProgress, onDone: () -> Unit) {
 /** On the Export page, so a saved file can be found again later. */
 @Composable
 fun LastExportCard(file: ExportedFile) {
-    val context = LocalContext.current
     ManuCard(modifier = Modifier.fillMaxWidth()) {
         Column(
             modifier = Modifier.padding(vertical = ManuDesignSystem.spacing.md),
@@ -259,11 +247,7 @@ fun LastExportCard(file: ExportedFile) {
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
             FileDetails(file)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (canViewAsTable(file)) ViewTableTextButton(file)
-                ManuTextButton(onClick = { openExport(context, file) }) { Text("Open") }
-                ManuTextButton(onClick = { shareExport(context, file) }) { Text("Share") }
-            }
+            FileActions(file)
         }
     }
 }
@@ -301,15 +285,29 @@ private fun rememberTableOpener(file: ExportedFile): () -> Unit {
     }
 }
 
-/** "View" for the export popup: only for files that can be shown as a table (nothing for a PDF). */
+/**
+ * What can be done with a saved file. The main action is the filled button: a CSV or ZIP is shown as
+ * a table inside the app; a PDF opens in the phone's PDF app. The others sit under it, outlined.
+ */
 @Composable
-private fun ViewTableButton(file: ExportedFile, modifier: Modifier) {
-    val open = rememberTableOpener(file)
-    if (canViewAsTable(file)) ManuOutlineButton(modifier = modifier, onClick = open) { Text("View", maxLines = 1) }
-}
-
-@Composable
-private fun ViewTableTextButton(file: ExportedFile) {
-    val open = rememberTableOpener(file)
-    ManuTextButton(onClick = open) { Text("View") }
+private fun FileActions(file: ExportedFile) {
+    val context = LocalContext.current
+    val viewTable = rememberTableOpener(file)
+    val table = canViewAsTable(file)
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        ManuButton(
+            modifier = Modifier.fillMaxWidth(),
+            onClick = { if (table) viewTable() else openExport(context, file) }
+        ) { Text(if (table) "View as table" else "Open PDF", maxLines = 1) }
+        Row(horizontalArrangement = Arrangement.spacedBy(ManuDesignSystem.spacing.sm)) {
+            if (table) ManuOutlineButton(
+                modifier = Modifier.weight(1f),
+                onClick = { openExport(context, file) }
+            ) { Text("Open with…", maxLines = 1) }
+            ManuOutlineButton(
+                modifier = Modifier.weight(1f),
+                onClick = { shareExport(context, file) }
+            ) { Text("Share", maxLines = 1) }
+        }
+    }
 }

@@ -8,6 +8,7 @@ import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
@@ -24,7 +25,10 @@ import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -38,6 +42,7 @@ import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.tooling.preview.Preview
@@ -91,14 +96,22 @@ fun QuickDock(
     // Position of the active bubble in slots (0f, 1f, or 2f). Animates smoothly with spring physics.
     val position = remember { Animatable(focused.toFloat()) }
 
+    // A finger sliding on the dock itself: where the bubble is, in slots from the +. Null otherwise.
+    // Here the bubble goes WITH the finger (slide right = mic), the opposite of a swipe on the screen.
+    var fingerDrag by remember { mutableStateOf<Float?>(null) }
+    val select by rememberUpdatedState(onSelect)
+    val activeDrag = fingerDrag ?: drag
+    // The icon under the bubble is the one lit up
+    val highlighted = activeDrag?.let { (DOCK_ADD + it).roundToInt().coerceIn(DOCK_CAMERA, DOCK_VOICE) } ?: focused
+
     // Snap immediately during touch drag interaction
-    LaunchedEffect(drag) {
-        if (drag != null) position.snapTo(DOCK_ADD + drag)
+    LaunchedEffect(activeDrag) {
+        if (activeDrag != null) position.snapTo(DOCK_ADD + activeDrag)
     }
 
     // Animate to target slot when focus changes or drag ends
-    LaunchedEffect(focused, drag == null) {
-        if (drag == null) {
+    LaunchedEffect(focused, activeDrag == null) {
+        if (activeDrag == null) {
             position.animateTo(
                 focused.toFloat(),
                 spring(
@@ -201,6 +214,26 @@ fun QuickDock(
                 spotColor = if (isDarkTheme) Color.Black.copy(alpha = 0.45f) else Color.Black.copy(alpha = 0.20f)
             )
             .clip(shape)
+            // Slide the bubble to a button and let go to open it. This takes the touch, so the screen's
+            // own swipe (which works the other way round) does not also react to it.
+            .pointerInput(slotPx) {
+                // Slots from the + (the middle of the dock) to the finger
+                fun slotsAt(x: Float) = ((x - size.width / 2f) / slotPx).coerceIn(-1f, 1f)
+                detectHorizontalDragGestures(
+                    onDragStart = { fingerDrag = slotsAt(it.x) },
+                    onDragCancel = { fingerDrag = null },
+                    onDragEnd = {
+                        val slot = fingerDrag?.let { (DOCK_ADD + it).roundToInt() } ?: DOCK_ADD
+                        fingerDrag = null
+                        // Let go on the + (where it started): nothing opens
+                        if (slot != DOCK_ADD) select(slot)
+                    },
+                    onHorizontalDrag = { change, _ ->
+                        change.consume()
+                        fingerDrag = slotsAt(change.position.x)
+                    }
+                )
+            }
             // 2. Base Glass Chamber Gradient (Frosted translucent fill)
             .background(Brush.verticalGradient(listOf(glassTopColor, glassBottomColor)))
             // 3. Top Specular Refraction Layer (Curved glass highlight)
@@ -262,14 +295,14 @@ fun QuickDock(
         // --- Dock Action Slots (Camera, Add, Mic) ---
         Row {
             DockSlot(
-                inFocus = focused == DOCK_CAMERA,
+                inFocus = highlighted == DOCK_CAMERA,
                 label = "Scan receipt",
                 onClick = { onSelect(DOCK_CAMERA) }
             ) { tint ->
                 Icon(AppIcons.CameraAlt, contentDescription = null, tint = tint)
             }
             DockSlot(
-                inFocus = focused == DOCK_ADD,
+                inFocus = highlighted == DOCK_ADD,
                 label = "Add transaction",
                 onClick = { onSelect(DOCK_ADD) },
                 modifier = addSlotModifier
@@ -277,7 +310,7 @@ fun QuickDock(
                 Icon(Icons.Default.Add, contentDescription = null, tint = tint)
             }
             DockSlot(
-                inFocus = focused == DOCK_VOICE,
+                inFocus = highlighted == DOCK_VOICE,
                 label = "Add by voice",
                 onClick = { onSelect(DOCK_VOICE) }
             ) { tint ->

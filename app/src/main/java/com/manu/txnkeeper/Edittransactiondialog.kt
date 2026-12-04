@@ -101,11 +101,17 @@ fun EditTransactionDialog(
         onConfirm = {
             val billed = items.hasValidItems()
             val value = if (billed) items.validTotalPaise() else parsePaise(amountText)
-            if (items.isNotEmpty() && !billed) {
+            if (items.billTooLarge()) {
+                itemsError = AMOUNT_TOO_LARGE
+            } else if (items.isNotEmpty() && !billed) {
                 itemsError = "Add a price to at least one item, or remove the items."
             } else if (title.isBlank() || value == null || value <= 0) {
                 titleError = if (title.isBlank()) "Enter a title." else null
-                amountError = if (value == null || value <= 0) "Enter a valid amount." else null
+                amountError = when {
+                    !billed && isAmountTooLarge(amountText) -> AMOUNT_TOO_LARGE
+                    value == null || value <= 0 -> "Enter a valid amount."
+                    else -> null
+                }
             } else {
                 val finalImage = if (keepImage) imageFile else null
                 saved = true

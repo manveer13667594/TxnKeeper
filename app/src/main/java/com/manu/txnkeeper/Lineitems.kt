@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -69,15 +70,30 @@ fun ItemDraft.qtyValue(): Double? =
 /** The price of one, in paise; null when it is empty or not a positive number. */
 fun ItemDraft.unitPaise(): Long? = parsePaise(price.replace(",", "").trim())?.takeIf { it > 0 }
 
-/** What the line adds up to, or null while it is not complete. */
+/** What the line adds up to, or null while it is not complete (or when it is above [MAX_PAISE]). */
 fun ItemDraft.totalPaise(): Long? {
     val q = qtyValue() ?: return null
     val p = unitPaise() ?: return null
-    return Math.round(q * p)
+    val total = q * p
+    return if (total <= MAX_PAISE.toDouble()) Math.round(total) else null
 }
 
-/** The sum of every complete line. */
-fun List<ItemDraft>.validTotalPaise(): Long = sumOf { it.totalPaise() ?: 0L }
+/** True when the quantity, the price or quantity x price is above the largest amount accepted. */
+fun ItemDraft.tooLarge(): Boolean {
+    if (isAmountTooLarge(price)) return true
+    val typedQty = qty.trim().replace(',', '.').toDoubleOrNull()
+    if (typedQty != null && typedQty > MAX_PAISE.toDouble()) return true
+    val q = qtyValue() ?: return false
+    val p = unitPaise() ?: return false
+    return q * p > MAX_PAISE.toDouble()
+}
+
+/** The sum of every complete line. It stops just past [MAX_PAISE], so it can never overflow. */
+fun List<ItemDraft>.validTotalPaise(): Long =
+    fold(0L) { sum, item -> minOf(sum + (item.totalPaise() ?: 0L), MAX_PAISE + 1) }
+
+/** True when a line, or the whole bill, is above the largest amount accepted: it must not be saved. */
+fun List<ItemDraft>.billTooLarge(): Boolean = any { it.tooLarge() } || validTotalPaise() > MAX_PAISE
 
 /** True when at least one line is complete (then the bill decides the transaction's amount). */
 fun List<ItemDraft>.hasValidItems(): Boolean = any { it.totalPaise() != null }
@@ -277,14 +293,20 @@ private fun ItemCard(
                 modifier = Modifier.weight(1f),
                 keyboardType = KeyboardType.Decimal
             )
+            val tooLarge = item.tooLarge()
             Text(
-                text = item.totalPaise()?.let { formatMoney(it) } ?: "—",
+                text = if (tooLarge) "Too large" else item.totalPaise()?.let { formatMoney(it) } ?: "—",
                 style = MaterialTheme.typography.bodyMedium,
                 fontWeight = FontWeight.Bold,
-                color = if (item.totalPaise() != null) scheme.onSurface else scheme.onSurfaceVariant,
+                color = when {
+                    tooLarge -> scheme.error
+                    item.totalPaise() != null -> scheme.onSurface
+                    else -> scheme.onSurfaceVariant
+                },
                 textAlign = TextAlign.End,
-                maxLines = 1,
-                modifier = Modifier.width(68.dp)
+                // A long total gets more room (and a second line) instead of being cut off
+                maxLines = 2,
+                modifier = Modifier.widthIn(min = 68.dp, max = 120.dp)
             )
         }
     }
@@ -390,6 +412,7 @@ private fun CompactField(
 fun ItemsTotalRow(items: List<ItemDraft>, modifier: Modifier = Modifier) {
     val scheme = MaterialTheme.colorScheme
     val count = items.count { it.totalPaise() != null }
+    val tooLarge = items.billTooLarge()
     Row(
         modifier = modifier
             .fillMaxWidth()
@@ -401,16 +424,20 @@ fun ItemsTotalRow(items: List<ItemDraft>, modifier: Modifier = Modifier) {
         Column(Modifier.weight(1f)) {
             Text("Total", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
             Text(
-                text = if (count == 0) "Fill a price to count an item" else "$count ${if (count == 1) "item" else "items"}",
+                text = when {
+                    tooLarge -> "Reduce the quantity or price"
+                    count == 0 -> "Fill a price to count an item"
+                    else -> "$count ${if (count == 1) "item" else "items"}"
+                },
                 style = MaterialTheme.typography.labelMedium,
-                color = scheme.onSurfaceVariant
+                color = if (tooLarge) scheme.error else scheme.onSurfaceVariant
             )
         }
         Text(
-            text = formatMoney(items.validTotalPaise()),
+            text = if (tooLarge) "Too large" else formatMoney(items.validTotalPaise()),
             style = MaterialTheme.typography.headlineSmall,
             fontWeight = FontWeight.Bold,
-            color = scheme.primary
+            color = if (tooLarge) scheme.error else scheme.primary
         )
     }
 }

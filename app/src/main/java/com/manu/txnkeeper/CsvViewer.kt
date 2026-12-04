@@ -39,7 +39,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import com.manu.manudesignsystem.components.ManuTextButton
+import com.manu.manudesignsystem.components.ManuOutlineButton
 import com.manu.manudesignsystem.components.ManuTextField
 import com.manu.txnkeeper.ui.theme.ExpenseColor
 import com.manu.txnkeeper.ui.theme.IncomeColor
@@ -83,7 +83,7 @@ fun CsvViewerDialog(title: String, table: CsvTable, onClose: () -> Unit) {
                             color = scheme.onSurfaceVariant
                         )
                     }
-                    ManuTextButton(onClick = onClose) { Text("Close") }
+                    ManuOutlineButton(onClick = onClose) { Text("Close") }
                 }
                 ManuTextField(
                     value = query,

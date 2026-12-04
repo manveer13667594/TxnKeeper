@@ -44,9 +44,8 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.foundation.relocation.BringIntoViewRequester
-import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -62,7 +61,6 @@ import com.manu.manudesignsystem.components.ManuDateRangePicker
 import com.manu.manudesignsystem.components.ManuOutlineButton
 import com.manu.manudesignsystem.components.ManuPickerField
 import com.manu.manudesignsystem.components.ManuSwitch
-import com.manu.manudesignsystem.components.ManuTextButton
 import com.manu.manudesignsystem.components.ManuTextField
 import com.manu.manudesignsystem.theme.ManuDesignSystem
 import kotlinx.coroutines.CancellationException
@@ -107,7 +105,7 @@ private fun amountPaiseOrInvalid(text: String): Long? {
 }
 
 /**
- * The "Data" group in Settings.
+ * The "Data" group in Settings. An Export | Import switch at the top shows one side at a time.
  *
  * Export: first choose what to export (everything, a date range, or the latest N transactions),
  * optionally narrow it down (account, payment method, income / expense, amount range), then export
@@ -120,11 +118,13 @@ private fun amountPaiseOrInvalid(text: String): Long? {
  * no storage permission. A problem with the export choices is shown at the top; the result of an
  * export or import is shown in a popup.
  */
-@OptIn(ExperimentalLayoutApi::class, androidx.compose.foundation.ExperimentalFoundationApi::class)
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun DataTransferControls(database: AppDatabase, settings: AppSettings, onViewTransactions: () -> Unit) {
     val context = LocalContext.current
     val coroutines = rememberCoroutineScope()
+    // Which side of the Export | Import switch is showing (kept while the file picker is open)
+    var importTab by rememberSaveable { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     // What is wrong with the export choices, shown at the top in red
     var status by remember { mutableStateOf<List<StatusLine>?>(null) }
@@ -196,14 +196,6 @@ fun DataTransferControls(database: AppDatabase, settings: AppSettings, onViewTra
     // The "Importing… / result" popup, and the newest result, kept under the button (both in ImportDone.kt)
     var importProgress by remember { mutableStateOf<ImportProgress?>(null) }
     var latestImport by remember { mutableStateOf<ImportProgress.Done?>(null) }
-    val importCard = remember { BringIntoViewRequester() }
-    var showImported by remember { mutableIntStateOf(0) }
-    LaunchedEffect(showImported) {
-        if (showImported > 0) {
-            kotlinx.coroutines.delay(150)   // the popup finishes closing first
-            importCard.bringIntoView()
-        }
-    }
 
     fun runImport(uri: android.net.Uri) {
         if (busy) return
@@ -387,186 +379,190 @@ fun DataTransferControls(database: AppDatabase, settings: AppSettings, onViewTra
         modifier = Modifier.pointerInput(Unit) { detectTapGestures { focusManager.clearFocus() } },
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        // ------------------------------------------------ what is wrong with the choices (only when something is)
-        val lines = status
-        if (!lines.isNullOrEmpty()) {
-            Column {
-                lines.forEach { line ->
+        // ------------------------------------------------ the switch between the two sides
+        SegmentedRow(
+            labels = listOf("Export", "Import"),
+            selectedIndex = if (importTab) 1 else 0,
+            onSelect = {
+                focusManager.clearFocus()
+                status = null
+                importTab = it == 1
+            },
+            modifier = Modifier.fillMaxWidth()
+        )
+
+        if (!importTab) {
+            // ------------------------------------------------ export
+            val activeCount = f.activeCount + (if (accountId != null) 1 else 0)
+            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text("What to export", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+                // Same filter icon as the transactions screen: accent colour and a count while filters are on
+                IconButton(onClick = { filtersOpen = true }) {
+                    if (activeCount > 0) {
+                        BadgedBox(badge = { Badge { Text("$activeCount") } }) {
+                            Icon(
+                                AppIcons.FilterFunnel,
+                                contentDescription = "Filters applied: $activeCount",
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                    } else {
+                        Icon(AppIcons.FilterFunnel, contentDescription = "Filters")
+                    }
+                }
+            }
+
+            // ---- What to export: one tap opens the same filter sheet as the transaction list
+            ActiveFilterRow(
+                filters = f,
+                tags = allTags,
+                onChange = { f = it; status = null }
+            )
+            if (accountId != null) {
+                val name = accounts.firstOrNull { it.id == accountId }?.name ?: "Account"
+                ManuChip(label = "$name  ✕", selected = true, onClick = { accountId = null; status = null })
+            }
+
+            // How much to export: everything that matches, or only the newest N (like radio buttons made of checkboxes)
+            ExportCheckRow(
+                checked = exportAll,
+                label = "All transactions",
+                onChange = {
+                    if (!exportAll) { exportAll = true; status = null }   // ticking All is the only way back
+                    else { exportAll = false; if (countText.isBlank()) countText = DEFAULT_RECENT.toString(); status = null }
+                }
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                androidx.compose.material3.Checkbox(
+                    checked = !exportAll,
+                    onCheckedChange = { exportAll = !it; if (it && countText.isBlank()) countText = DEFAULT_RECENT.toString(); status = null }
+                )
+                Text("Recent", style = MaterialTheme.typography.bodyMedium)
+                // Faded while "All" is ticked; touching it switches to Recent
+                Box(modifier = Modifier.width(110.dp).padding(start = 8.dp, end = 8.dp)) {
+                    ManuTextField(
+                        value = countText,
+                        onValueChange = { countText = it.filter { c -> c.isDigit() }.take(6); status = null },
+                        placeholder = { Text("50", maxLines = 1) },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = androidx.compose.ui.text.input.ImeAction.Done),
+                        modifier = Modifier.fillMaxWidth().alpha(if (exportAll) 0.4f else 1f)
+                    )
+                    if (exportAll) Box(
+                        modifier = Modifier.matchParentSize().clickable { exportAll = false; status = null }
+                    )
+                }
+                Text("transactions", style = MaterialTheme.typography.bodyMedium)
+            }
+
+            // ---- Preview: what the file will hold
+            // Only once something is chosen (a filter, a date range or "Latest only"): by default nothing is shown
+            if (activeCount > 0 || limitOn) {
+                ExportPreviewCard(
+                    preview, accounts.associate { it.id to it.name },
+                    onViewTable = { viewTable() },
+                    onPreviewPdf = { previewPdf() }
+                )
+            }
+
+            // Images in the export (ZIP and PDF). Always here, so it can be set before any image exists.
+            Row(
+                modifier = Modifier.fillMaxWidth().clickable {
+                    settings.updateExportWithImagesByDefault(!withImages)
+                    status = null
+                },
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                androidx.compose.material3.Checkbox(
+                    checked = withImages,
+                    onCheckedChange = {
+                        settings.updateExportWithImagesByDefault(it)
+                        status = null
+                    }
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("Include images", style = MaterialTheme.typography.titleSmall)
                     Text(
-                        text = line.text,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = if (line.warning) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
+                        text = when {
+                            !withImages -> "Images are left out."
+                            imageCount == 0 -> "No receipt images yet."
+                            else -> "Add receipts to ZIP and PDF."
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
             }
-        }
 
-        // ------------------------------------------------ export
-        val activeCount = f.activeCount + (if (accountId != null) 1 else 0)
-        Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text("Export", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
-            // Same filter icon as the transactions screen: accent colour and a count while filters are on
-            IconButton(onClick = { filtersOpen = true }) {
-                if (activeCount > 0) {
-                    BadgedBox(badge = { Badge { Text("$activeCount") } }) {
-                        Icon(
-                            AppIcons.FilterFunnel,
-                            contentDescription = "Filters applied: $activeCount",
-                            tint = MaterialTheme.colorScheme.primary
+            // ------------------------------------------------ what is wrong with the choices (only when something is)
+            val lines = status
+            if (!lines.isNullOrEmpty()) {
+                Column {
+                    lines.forEach { line ->
+                        Text(
+                            text = line.text,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = if (line.warning) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
                         )
                     }
-                } else {
-                    Icon(AppIcons.FilterFunnel, contentDescription = "Filters")
                 }
             }
-        }
 
-        // ---- What to export: one tap opens the same filter sheet as the transaction list
-        ActiveFilterRow(
-            filters = f,
-            tags = allTags,
-            onChange = { f = it; status = null }
-        )
-        if (accountId != null) {
-            val name = accounts.firstOrNull { it.id == accountId }?.name ?: "Account"
-            ManuChip(label = "$name  ✕", selected = true, onClick = { accountId = null; status = null })
-        }
-
-        // How much to export: everything that matches, or only the newest N (like radio buttons made of checkboxes)
-        ExportCheckRow(
-            checked = exportAll,
-            label = "All transactions",
-            onChange = {
-                if (!exportAll) { exportAll = true; status = null }   // ticking All is the only way back
-                else { exportAll = false; if (countText.isBlank()) countText = DEFAULT_RECENT.toString(); status = null }
+            // CSV (or ZIP with images) and PDF side by side
+            Row(horizontalArrangement = Arrangement.spacedBy(ManuDesignSystem.spacing.sm)) {
+                ManuButton(
+                    modifier = Modifier.weight(1f),
+                    onClick = {
+                        if (includeImages) exportClicked { zipExport.launch(fileName("zip")) }
+                        else exportClicked { csvExport.launch(fileName("csv")) }
+                    }
+                ) { Text(if (includeImages) "Export ZIP" else "Export CSV", maxLines = 1) }
+                ManuOutlineButton(
+                    modifier = Modifier.weight(1f),
+                    onClick = { exportClicked { pdfExport.launch(fileName("pdf")) } }
+                ) { Text("Export PDF", maxLines = 1) }
             }
-        )
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp)
-        ) {
-            androidx.compose.material3.Checkbox(
-                checked = !exportAll,
-                onCheckedChange = { exportAll = !it; if (it && countText.isBlank()) countText = DEFAULT_RECENT.toString(); status = null }
-            )
-            Text("Recent", style = MaterialTheme.typography.bodyMedium)
-            // Faded while "All" is ticked; touching it switches to Recent
-            Box(modifier = Modifier.width(110.dp).padding(start = 8.dp, end = 8.dp)) {
-                ManuTextField(
-                    value = countText,
-                    onValueChange = { countText = it.filter { c -> c.isDigit() }.take(6); status = null },
-                    placeholder = { Text("50", maxLines = 1) },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = androidx.compose.ui.text.input.ImeAction.Done),
-                    modifier = Modifier.fillMaxWidth().alpha(if (exportAll) 0.4f else 1f)
-                )
-                if (exportAll) Box(
-                    modifier = Modifier.matchParentSize().clickable { exportAll = false; status = null }
-                )
-            }
-            Text("transactions", style = MaterialTheme.typography.bodyMedium)
-        }
 
-        // ---- Preview: what the file will hold
-        // Only once something is chosen (a filter, a date range or "Latest only"): by default nothing is shown
-        if (activeCount > 0 || limitOn) {
-            ExportPreviewCard(
-                preview, accounts.associate { it.id to it.name },
-                onViewTable = { viewTable() },
-                onPreviewPdf = { previewPdf() }
-            )
-        }
-
-        // Images in the export (ZIP and PDF). Always here, so it can be set before any image exists.
-        Row(
-            modifier = Modifier.fillMaxWidth().clickable {
-                settings.updateExportWithImagesByDefault(!withImages)
-                status = null
-            },
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            androidx.compose.material3.Checkbox(
-                checked = withImages,
-                onCheckedChange = {
-                    settings.updateExportWithImagesByDefault(it)
-                    status = null
-                }
-            )
-            Column(modifier = Modifier.weight(1f)) {
-                Text("Include images", style = MaterialTheme.typography.titleSmall)
-                Text(
-                    text = when {
-                        !withImages -> "Images are left out."
-                        imageCount == 0 -> "No receipt images yet."
-                        else -> "Add receipts to ZIP and PDF."
-                    },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-        }
-
-        // CSV (or ZIP with images) and PDF side by side
-        Row(horizontalArrangement = Arrangement.spacedBy(ManuDesignSystem.spacing.sm)) {
-            ManuButton(
-                modifier = Modifier.weight(1f),
-                onClick = {
-                    if (includeImages) exportClicked { zipExport.launch(fileName("zip")) }
-                    else exportClicked { csvExport.launch(fileName("csv")) }
-                }
-            ) { Text(if (includeImages) "Export ZIP" else "Export CSV", maxLines = 1) }
+            latestExport?.let { LastExportCard(it) }
+        } else {
+            // ------------------------------------------------ import
             ManuOutlineButton(
-                modifier = Modifier.weight(1f),
-                onClick = { exportClicked { pdfExport.launch(fileName("pdf")) } }
-            ) { Text("Export PDF", maxLines = 1) }
-        }
-
-        latestExport?.let { LastExportCard(it) }
-
-        HorizontalDivider()
-
-        // ------------------------------------------------ import
-        Text("Import", style = MaterialTheme.typography.titleMedium)
-
-        ManuOutlineButton(
-            modifier = Modifier.fillMaxWidth(),
-            onClick = {
-                if (!busy) {
-                    status = null
-                    csvImport.launch(
-                        arrayOf(
-                            "text/*", "application/csv", "application/vnd.ms-excel",
-                            "application/zip", "application/x-zip-compressed", "application/octet-stream"
+                modifier = Modifier.fillMaxWidth(),
+                onClick = {
+                    if (!busy) {
+                        status = null
+                        csvImport.launch(
+                            arrayOf(
+                                "text/*", "application/csv", "application/vnd.ms-excel",
+                                "application/zip", "application/x-zip-compressed", "application/octet-stream"
+                            )
                         )
-                    )
+                    }
                 }
-            }
-        ) { Text("Import from CSV or ZIP") }
-        Text(
-            text = "No duplicates are added. ZIP restores images too.",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-        latestImport?.let { done ->
-            LastImportCard(
-                done,
-                onDetails = { importProgress = done },
-                onOpenList = onViewTransactions,
-                modifier = Modifier.bringIntoViewRequester(importCard)
+            ) { Text("Import from CSV or ZIP") }
+            Text(
+                text = "No duplicates are added. ZIP restores images too.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
             )
+            latestImport?.let { done ->
+                LastImportCard(
+                    done,
+                    onDetails = { importProgress = done },
+                    onOpenList = onViewTransactions
+                )
+            }
         }
     }
 
     importProgress?.let { progress ->
         ImportDialog(
             progress,
-            onDone = { importProgress = null },
-            // "See imported transactions": close the popup and show the list under the Import button
-            onViewTransactions = {
-                importProgress = null
-                showImported++
-            }
+            onDone = { importProgress = null }
         )
     }
 
@@ -633,7 +629,7 @@ private fun PdfPreviewDialog(preview: PdfPreview?, onClose: () -> Unit, onExport
                             )
                         }
                     }
-                    ManuTextButton(onClick = onClose) { Text("Close") }
+                    ManuOutlineButton(onClick = onClose) { Text("Close") }
                 }
                 Box(modifier = Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
                     if (preview == null) {
@@ -763,8 +759,12 @@ private fun ExportPreviewCard(
                 }
                 if (table != null) CsvTablePreview(table, maxRows = 5)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    ManuTextButton(onClick = onViewTable) { Text("Show all ${preview.count}") }
-                    ManuTextButton(onClick = onPreviewPdf) { Text("Preview as PDF") }
+                    ManuOutlineButton(modifier = Modifier.weight(1f), onClick = onViewTable) {
+                        Text("View all", maxLines = 1)
+                    }
+                    ManuOutlineButton(modifier = Modifier.weight(1f), onClick = onPreviewPdf) {
+                        Text("PDF preview", maxLines = 1)
+                    }
                 }
             }
         }

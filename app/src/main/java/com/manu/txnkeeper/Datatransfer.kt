@@ -51,7 +51,9 @@ data class ImportResult(
     val oldestAdded: Long? = null,
     val newestAdded: Long? = null,
     /** The whole file as read (a ZIP's CSV, or an Excel sheet), for the table viewer. Null when it could not be read. */
-    val fileTable: CsvTable? = null
+    val fileTable: CsvTable? = null,
+    /** Every transaction just added, newest first, for the table viewer. Null when none were. */
+    val addedTable: CsvTable? = null
 ) {
     /** The words to show the user about this import. */
     fun report(): ImportReport = ImportReport.of(
@@ -633,6 +635,23 @@ object DataTransfer {
                 if (links.isNotEmpty()) dao.insertTagLinks(links.distinct())
             }
 
+            // The table of what was added: all of it, with the same columns as an export
+            val accountNames = dao.getAccountsOnce().associate { it.id to it.name }
+            val addedTable = if (toInsert.isEmpty()) null else {
+                val date = java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", java.util.Locale.US)
+                CsvTable.of(
+                    listOf(listOf("Date", "Title", "Amount", "Type", "Payment Method", "Account", "Description", "Tags")) +
+                            toInsert.indices.sortedByDescending { toInsert[it].dateTime }.map { i ->
+                                val t = toInsert[i]
+                                listOf(
+                                    date.format(java.util.Date(t.dateTime)), t.title, formatAmountPaise(t.amountPaise),
+                                    t.type, t.paymentMethod, accountNames[t.accountId].orEmpty(), t.description,
+                                    tagsToInsert[i].joinToString("; ")
+                                )
+                            }
+                )
+            }
+
             Applied(
                 result = ImportResult(
                     imported = toInsert.size,
@@ -643,7 +662,8 @@ object DataTransfer {
                     imagesMissing = missing,
                     addedSample = toInsert.sortedByDescending { it.dateTime }.take(ADDED_LIST_LIMIT),
                     oldestAdded = toInsert.minOfOrNull { it.dateTime },
-                    newestAdded = toInsert.maxOfOrNull { it.dateTime }
+                    newestAdded = toInsert.maxOfOrNull { it.dateTime },
+                    addedTable = addedTable
                 ),
                 usedImages = used
             )

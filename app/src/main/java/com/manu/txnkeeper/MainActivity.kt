@@ -981,7 +981,7 @@ fun TxnkeeperApp(
                 // goes left to right) and leaves the same way. The camera itself starts only once the
                 // slide has finished, so starting it never makes the animation stutter.
                 // The page following the finger during a swipe (the real page replaces it when the swipe ends)
-                SwipePeekPanel(peek)
+                SwipePeekPanel(peek, showTips = settings.voiceTips)
 
                 ScreenTransition(
                     visible = showCamera,
