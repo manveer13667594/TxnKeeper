@@ -33,12 +33,15 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.snapshots.SnapshotStateList
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
@@ -83,10 +86,56 @@ data class SavedEntry(
 data class SavedSummary(
     /** Different for every save, so the screen starts again from the beginning. */
     val id: Long,
-    /** One entry, or all of them when a recording with several was saved. */
+    /** One entry, or all of them when several were saved in one go. */
     val entries: List<SavedEntry>,
     /** False in ad-free time. */
     val showAd: Boolean
+)
+
+/**
+ * An entry saved with "Save & next", kept until the Add page is left, so that the "saved" screen can show
+ * everything that was added in one go and not only the last one.
+ */
+data class JustSaved(
+    val transaction: TransactionEntity,
+    val tagIds: Set<Long> = emptySet(),
+    val itemNames: List<String> = emptyList()
+)
+
+/** Keeps those entries when the phone is rotated, like the form on the Add page. */
+val JustSavedSaver: Saver<SnapshotStateList<JustSaved>, Any> = Saver(
+    save = { list ->
+        ArrayList(list.map { entry ->
+            val t = entry.transaction
+            arrayListOf<Any>(
+                t.title, t.amountPaise, t.type, t.dateTime, t.paymentMethod, t.description, t.accountId,
+                t.imageFile.orEmpty(), ArrayList(entry.tagIds), ArrayList(entry.itemNames)
+            )
+        })
+    },
+    restore = { saved ->
+        mutableStateListOf<JustSaved>().apply {
+            (saved as List<*>).forEach { row ->
+                val v = row as List<*>
+                add(
+                    JustSaved(
+                        TransactionEntity(
+                            title = v[0] as String,
+                            amountPaise = v[1] as Long,
+                            type = v[2] as String,
+                            dateTime = v[3] as Long,
+                            paymentMethod = v[4] as String,
+                            description = v[5] as String,
+                            accountId = v[6] as Long,
+                            imageFile = (v[7] as String).ifEmpty { null }
+                        ),
+                        (v[8] as List<*>).map { it as Long }.toSet(),
+                        (v[9] as List<*>).map { it as String }
+                    )
+                )
+            }
+        }
+    }
 )
 
 private const val TICK_SPEED = 1.25f              // the 4 second animation plays in about 3

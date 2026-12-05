@@ -10,6 +10,22 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.foundation.lazy.items
@@ -61,7 +77,6 @@ import com.manu.manudesignsystem.components.ManuDateRangePicker
 import com.manu.manudesignsystem.components.ManuOutlineButton
 import com.manu.manudesignsystem.components.ManuPickerField
 import com.manu.manudesignsystem.components.ManuSwitch
-import com.manu.manudesignsystem.components.ManuTextField
 import com.manu.manudesignsystem.theme.ManuDesignSystem
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
@@ -86,6 +101,83 @@ private fun ExportCheckRow(checked: Boolean, label: String, onChange: () -> Unit
     ) {
         androidx.compose.material3.Checkbox(checked = checked, onCheckedChange = { onChange() })
         Text(label, style = MaterialTheme.typography.bodyMedium)
+    }
+}
+
+/**
+ * A number typed right where it is read, like the name on the Profile page: no box, only a cursor.
+ * A small pencil shows it can be changed; while typing it is a tick. Done, the tick, a tap elsewhere
+ * or closing the keyboard end the typing.
+ */
+@Composable
+private fun InlineCount(
+    value: String,
+    faded: Boolean,
+    onValueChange: (String) -> Unit,
+    onStart: () -> Unit,
+    onFinish: () -> Unit
+) {
+    val scheme = MaterialTheme.colorScheme
+    val focusManager = androidx.compose.ui.platform.LocalFocusManager.current
+    val focus = remember { FocusRequester() }
+    var editing by remember { mutableStateOf(false) }
+    var draft by remember { mutableStateOf(TextFieldValue("")) }
+    val style = MaterialTheme.typography.titleMedium.copy(color = scheme.primary, textAlign = TextAlign.Center)
+    fun start() {
+        draft = TextFieldValue(value, selection = TextRange(value.length))   // cursor after the number
+        editing = true
+        onStart()
+    }
+    fun finish() {
+        if (!editing) return
+        editing = false
+        onFinish()
+        focusManager.clearFocus()
+    }
+    Row(
+        modifier = Modifier
+            .clip(RoundedCornerShape(8.dp))
+            .clickable(enabled = !editing, onClickLabel = "Change number") { start() }
+            .padding(horizontal = 6.dp, vertical = 8.dp)
+            .alpha(if (faded) 0.4f else 1f),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        if (editing) {
+            var hadFocus by remember { mutableStateOf(false) }
+            LaunchedEffect(Unit) { focus.requestFocus() }
+            BasicTextField(
+                value = draft,
+                onValueChange = { typed ->
+                    if (typed.text.length <= 6 && typed.text.all { it.isDigit() }) {
+                        val changed = typed.text != draft.text
+                        draft = typed
+                        if (changed) onValueChange(typed.text)
+                    }
+                },
+                textStyle = style,
+                singleLine = true,
+                cursorBrush = SolidColor(scheme.primary),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Done),
+                keyboardActions = KeyboardActions(onDone = { finish() }),
+                modifier = Modifier
+                    .widthIn(min = 20.dp)
+                    .width(IntrinsicSize.Max)
+                    .focusRequester(focus)
+                    .onFocusChanged {
+                        if (it.isFocused) hadFocus = true else if (hadFocus) finish()
+                    },
+                decorationBox = { field -> Box(Modifier.padding(horizontal = 2.dp)) { field() } }
+            )
+            Icon(
+                Icons.Default.Check, "Done",
+                modifier = Modifier.clip(CircleShape).clickable { finish() }.size(18.dp),
+                tint = scheme.primary
+            )
+        } else {
+            Text(value.ifBlank { DEFAULT_RECENT.toString() }, style = style, maxLines = 1)
+            Icon(Icons.Default.Edit, "Change number", modifier = Modifier.size(14.dp), tint = scheme.onSurfaceVariant)
+        }
     }
 }
 
@@ -428,6 +520,7 @@ fun DataTransferControls(database: AppDatabase, settings: AppSettings, onViewTra
                 checked = exportAll,
                 label = "All transactions",
                 onChange = {
+                    focusManager.clearFocus()
                     if (!exportAll) { exportAll = true; status = null }   // ticking All is the only way back
                     else { exportAll = false; if (countText.isBlank()) countText = DEFAULT_RECENT.toString(); status = null }
                 }
@@ -442,19 +535,14 @@ fun DataTransferControls(database: AppDatabase, settings: AppSettings, onViewTra
                     onCheckedChange = { exportAll = !it; if (it && countText.isBlank()) countText = DEFAULT_RECENT.toString(); status = null }
                 )
                 Text("Recent", style = MaterialTheme.typography.bodyMedium)
-                // Faded while "All" is ticked; touching it switches to Recent
-                Box(modifier = Modifier.width(110.dp).padding(start = 8.dp, end = 8.dp)) {
-                    ManuTextField(
-                        value = countText,
-                        onValueChange = { countText = it.filter { c -> c.isDigit() }.take(6); status = null },
-                        placeholder = { Text("50", maxLines = 1) },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = androidx.compose.ui.text.input.ImeAction.Done),
-                        modifier = Modifier.fillMaxWidth().alpha(if (exportAll) 0.4f else 1f)
-                    )
-                    if (exportAll) Box(
-                        modifier = Modifier.matchParentSize().clickable { exportAll = false; status = null }
-                    )
-                }
+                // Typed right in the sentence; faded while "All" is ticked, and touching it switches to Recent
+                InlineCount(
+                    value = countText,
+                    faded = exportAll,
+                    onValueChange = { countText = it; status = null },
+                    onStart = { exportAll = false; status = null },
+                    onFinish = { if (countText.isBlank()) countText = DEFAULT_RECENT.toString() }
+                )
                 Text("transactions", style = MaterialTheme.typography.bodyMedium)
             }
 

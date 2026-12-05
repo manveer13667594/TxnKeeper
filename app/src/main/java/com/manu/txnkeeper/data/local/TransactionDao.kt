@@ -33,6 +33,9 @@ data class AccountSummary(
     val txnCount: Int
 )
 
+/** One day (see ProfileStats.dayNumber) and the number of transactions dated on it. */
+data class DayCount(val day: Long, val txnCount: Int)
+
 @Dao
 interface TransactionDao {
 
@@ -100,6 +103,10 @@ interface TransactionDao {
     /** The days that have at least one entry, newest first, as day numbers in the phone's time zone (see ProfileStats). */
     @Query("SELECT DISTINCT CAST((dateTime / 1000 + :offsetSeconds) / 86400 AS INTEGER) FROM transactions ORDER BY 1 DESC")
     suspend fun activeDays(offsetSeconds: Int): List<Long>
+
+    /** How many transactions are dated on each day, for the dots on the Streak page. */
+    @Query("SELECT CAST((dateTime / 1000 + :offsetSeconds) / 86400 AS INTEGER) AS day, COUNT(*) AS txnCount FROM transactions GROUP BY day")
+    fun observeDayCounts(offsetSeconds: Int): Flow<List<DayCount>>
 
     /** The date of the oldest transaction, or null when there are none. */
     @Query("SELECT MIN(dateTime) FROM transactions")

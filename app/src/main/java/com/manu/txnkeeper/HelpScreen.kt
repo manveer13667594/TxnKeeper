@@ -50,6 +50,11 @@ private val FAQS = listOf(
                 "Save & next lets you add another. Save & exit takes you back."
     ),
     Faq(
+        question = "What is the bar at the bottom of the home screen?",
+        answer = "Tap the camera to scan, + to add, or the mic for voice entry.\n" +
+                "You can also slide from + towards the camera or the mic and let go there."
+    ),
+    Faq(
         question = "How do I scan a receipt or payment screenshot?",
         answer = "Swipe from left to right on the home screen, then take a photo or pick an image. You can also share an image to TxnKeeper from another app.\n" +
                 "TxnKeeper fills in the details it can find. Check them before you save.\n" +
@@ -84,8 +89,22 @@ private val FAQS = listOf(
                 "Tap the filter icon to narrow the list. The totals follow your search and filters."
     ),
     Faq(
+        question = "What is on the Profile page?",
+        answer = "Open ⋮ and tap your profile card. You'll find your plan, streak, last export, Settings, app updates, home screen widgets, Help and the tutorial."
+    ),
+    Faq(
+        question = "How do I change my name?",
+        answer = "Open your Profile page, tap the name, type, then tap the tick. The name is saved on your phone only."
+    ),
+    Faq(
+        question = "How does the streak work?",
+        answer = "Opening the app counts for that day. The streak is the number of days in a row since you installed it. Adding a transaction is not needed.\n" +
+                "On your Profile page, tap Streak to see each month. A filled amber dot means you opened the app, an amber ring means you didn't, and grey is before it was installed.\n" +
+                "A number in a dot is how many transactions are dated that day. Tap a dot for details."
+    ),
+    Faq(
         question = "How do I add home screen widgets?",
-        answer = "Open ⋮, then Settings, then Home screen widgets, and tap Add to home screen.\n" +
+        answer = "Open ⋮, tap your profile card, then Home screen widgets, and tap Add to home screen.\n" +
                 "You can also touch and hold your home screen, tap Widgets and find TxnKeeper. Touch and hold a widget to resize it."
     ),
     Faq(
@@ -101,12 +120,14 @@ private val FAQS = listOf(
     ),
     Faq(
         question = "How do I export my data?",
-        answer = "Open ⋮, then Export & import. Choose what to export, then export it as CSV or PDF. With Include images on, CSV becomes a ZIP that holds your images.\n" +
-                "Pick where to save the file. When it's done, you can open or share it. Last export shows the newest file and where it was saved."
+        answer = "Open ⋮, then Export & import, and stay on Export. Choose All transactions, or Recent and type how many. Use the filter icon to narrow the list.\n" +
+                "Export it as CSV or PDF. With Include images on, CSV becomes a ZIP that holds your images.\n" +
+                "Pick where to save the file. When it's done, you can view, open or share it. Last export shows the newest file and where it was saved."
     ),
     Faq(
         question = "How do I import my data?",
-        answer = "Open ⋮, then Export & import, and tap Import from CSV or ZIP. Use a CSV or a ZIP made by TxnKeeper. A ZIP brings back images too.\n" +
+        answer = "Open ⋮, then Export & import, switch to Import and tap Import from CSV or ZIP. Use a CSV or a ZIP made by TxnKeeper. A ZIP brings back images too.\n" +
+                "When it's done, See imported transactions shows what was added.\n" +
                 "Opening balances are not included, so set them again in Accounts if needed."
     ),
     Faq(
@@ -120,7 +141,7 @@ private val FAQS = listOf(
     ),
     Faq(
         question = "Can I see the tutorial again?",
-        answer = "Tap Show tutorial at the top of this page or in Settings."
+        answer = "Tap Show tutorial at the top of this page or on your Profile page."
     ),
 )
 

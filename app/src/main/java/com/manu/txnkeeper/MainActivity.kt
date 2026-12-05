@@ -38,6 +38,7 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -224,8 +225,11 @@ fun TxnkeeperApp(
     // that makes the ⋮ menu open again when the Profile page is closed
     var profileOrigin by remember { mutableStateOf(androidx.compose.ui.unit.IntRect.Zero) }
     var menuReopenSignal by remember { mutableStateOf(0) }
+    // The Profile page was opened with the card's pencil: it should ask for the name
+    var profileEditName by remember { mutableStateOf(false) }
     fun closeProfile() {
         showProfile = false
+        profileEditName = false
         menuReopenSignal++
     }
     // true while the home screen's ⋮ menu is open: the screen dims and its ads are hidden
@@ -303,6 +307,8 @@ fun TxnkeeperApp(
     // The form and the open Add page survive a screen rotation, nothing else
     val form = rememberSaveable(saver = TxnFormState.Saver) { TxnFormState() }
     var showAdd by rememberSaveable { mutableStateOf(false) }
+    // Entries saved with "Save & next" since the Add page was opened: "Save & exit" shows them all
+    val savedInThisGo = rememberSaveable(saver = JustSavedSaver) { mutableStateListOf<JustSaved>() }
 
     // Settings > Defaults: what a blank form starts with. Read here (not inside the effect) so this
     // recomposes when a default changes, and the form is told right after.
@@ -514,6 +520,8 @@ fun TxnkeeperApp(
     // "Add transaction" starts empty. The short wait lets the page finish sliding away first.
     LaunchedEffect(showAdd) {
         if (!showAdd) {
+            // The next visit to the Add page starts a new list (Save & exit has taken its copy already)
+            savedInThisGo.clear()
             delay(500)
             // Closed without saving: the image waiting in the form is not needed
             form.imageFile?.let { ReceiptStore.delete(context, it) }
@@ -553,26 +561,19 @@ fun TxnkeeperApp(
 
     // After new transactions were saved from the Add page.
     // During the tutorial there is only the short message.
-    fun showSavedScreen(
-        entries: List<TransactionEntity>,
-        // The tags of each entry, in the same order
-        tagSets: List<Set<Long>> = emptyList(),
-        // Bill lines (only a single entry from the Add page has them)
-        itemNames: List<String> = emptyList()
-    ) {
+    fun showSavedScreen(saved: List<JustSaved>) {
         if (settings.tourPending) {
-            snackbarMessage = if (entries.size == 1) "Transaction saved" else "${entries.size} transactions saved"
+            snackbarMessage = if (saved.size == 1) "Transaction saved" else "${saved.size} transactions saved"
             return
         }
         savedSummary = SavedSummary(
             id = System.nanoTime(),
-            entries = entries.mapIndexed { i, entry ->
-                val tagIds = tagSets.getOrElse(i) { emptySet() }
+            entries = saved.map { one ->
                 SavedEntry(
-                    transaction = entry,
-                    accountName = accounts.firstOrNull { it.id == entry.accountId }?.name.orEmpty(),
-                    tagNames = tags.filter { it.id in tagIds }.map { it.name },
-                    itemNames = if (entries.size == 1) itemNames else emptyList()
+                    transaction = one.transaction,
+                    accountName = accounts.firstOrNull { it.id == one.transaction.accountId }?.name.orEmpty(),
+                    tagNames = tags.filter { it.id in one.tagIds }.map { it.name },
+                    itemNames = one.itemNames
                 )
             },
             showAd = !AdFreePass.isActive
@@ -597,12 +598,14 @@ fun TxnkeeperApp(
         }
     }
 
-    // "Show tutorial" (Settings and Help): back to the home screen, where the tutorial happens
+    // "Show tutorial" (Profile and Help): back to the home screen, where the tutorial happens
     fun showTutorial() {
         focusManager.clearFocus()
         reopenMenuOnClose = false
         showHelp = false
         showSettings = false
+        showProfile = false
+        profileEditName = false
         fabVisible = true
         tourTargets.restart()
         settings.restartTour()
@@ -704,6 +707,12 @@ fun TxnkeeperApp(
                             onOpenAbout = { reopenMenuOnClose = true; showAbout = true },
                             onOpenProfile = { place ->
                                 profileOrigin = place
+                                profileEditName = false
+                                showProfile = true
+                            },
+                            onEditProfileName = { place ->
+                                profileOrigin = place
+                                profileEditName = true
                                 showProfile = true
                             },
                             reopenMenuSignal = menuReopenSignal,
@@ -816,11 +825,15 @@ fun TxnkeeperApp(
                                 val account = form.accountId
                                 form.reset()
                                 form.accountId = account
+                                // Those saved one by one with "Save & next" come first, then the rest
+                                val all = savedInThisGo.toList() + entities.mapIndexed { i, entity ->
+                                    JustSaved(entity, tagSets.getOrElse(i) { emptySet() })
+                                }
                                 showAdd = false
-                                if (entities.isEmpty()) {
+                                if (all.isEmpty()) {
                                     snackbarMessage = "Nothing saved"
                                 } else {
-                                    showSavedScreen(entities, tagSets)
+                                    showSavedScreen(all)
                                 }
                             }
                         },
@@ -835,7 +848,11 @@ fun TxnkeeperApp(
                                 if (unusedImage != null) ReceiptStore.delete(context, unusedImage)
                                 withContext(Dispatchers.IO) { ActivityLog.recordEntry(context) }
                                 DebugDataLog.markSaved(entity, debugEntry)
+                                val justSaved = JustSaved(entity, tagIds, items.map { it.name })
                                 if (stay) {
+                                    // Save & next goes straight on to the next entry
+                                    savedInThisGo.add(justSaved)
+                                    snackbarMessage = "Transaction saved"
                                     // Save & next: the next spoken entry, or an empty form
                                     if (!form.nextFromBatch()) {
                                         val account = form.accountId
@@ -843,14 +860,10 @@ fun TxnkeeperApp(
                                         form.accountId = account
                                     }
                                 } else {
+                                    val all = savedInThisGo.toList() + justSaved
                                     form.reset()
                                     showAdd = false
-                                }
-                                if (stay) {
-                                    // Save & next goes straight on to the next entry
-                                    snackbarMessage = "Transaction saved"
-                                } else {
-                                    showSavedScreen(listOf(entity), listOf(tagIds), items.map { it.name })
+                                    showSavedScreen(all)
                                 }
                             }
                         }
@@ -918,7 +931,10 @@ fun TxnkeeperApp(
                         },
                         onOpenHelp = { showHelp = true },
                         onOpenAbout = { showAbout = true },
-                        onClose = { closeProfile() }
+                        onShowTutorial = { showTutorial() },
+                        onClose = { closeProfile() },
+                        editNameOnOpen = profileEditName,
+                        onEditNameShown = { profileEditName = false }
                     )
                 }
 
@@ -929,10 +945,6 @@ fun TxnkeeperApp(
                         settings = settings,
                         database = database,
                         onManageAccounts = { showAccounts = true },
-                        // Help and About slide in over Settings, and Back returns to it
-                        onOpenHelp = { showHelp = true },
-                        onOpenAbout = { showAbout = true },
-                        onShowTutorial = { showTutorial() },
                         onClose = { showSettings = false }
                     )
                 }

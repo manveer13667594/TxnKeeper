@@ -139,7 +139,7 @@ private class TourStep(
 private val TOUR_STEPS = listOf(
     TourStep(
         title = "Add a transaction",
-        text = "Tap + to try it. Use Back to return here.",
+        text = "Tap + to try it. Use Back to return here. Later, you can also slide from + to the camera or mic.",
         target = TourTarget.ADD
     ),
     TourStep(
@@ -159,7 +159,7 @@ private val TOUR_STEPS = listOf(
     ),
     TourStep(
         title = "More options",
-        text = "Tap ⋮ to open Settings, Help and more.",
+        text = "Tap ⋮ for Settings and Help. Your profile card there has your streak and widgets.",
         target = TourTarget.MENU
     )
 )

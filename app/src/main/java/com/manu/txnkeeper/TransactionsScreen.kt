@@ -225,6 +225,8 @@ fun TransactionsScreen(
     onOpenAbout: () -> Unit,
     /** The profile card beside the ⋮ menu: opens the Profile page, growing out of the card at this place. */
     onOpenProfile: (androidx.compose.ui.unit.IntRect) -> Unit = {},
+    /** The pencil on the profile card: open the Profile page and ask for the name there. */
+    onEditProfileName: (androidx.compose.ui.unit.IntRect) -> Unit = {},
     /** Goes up by one each time the ⋮ menu should open again by itself (coming back from the Profile page). */
     reopenMenuSignal: Int = 0,
     /** true while the ⋮ menu is open, so the screen can dim itself and hide its ads. */
@@ -269,34 +271,6 @@ fun TransactionsScreen(
     var menuFromProfile by remember { mutableStateOf(false) }
     // true for a moment after the theme item is tapped: the menu's own "close" is ignored
     var keepMenuOpen by remember { mutableStateOf(false) }
-    // Changing the name from the pencil on the profile card (the menu comes back afterwards)
-    var editingName by remember { mutableStateOf(false) }
-    var nameDraft by remember { mutableStateOf("") }
-    if (editingName) {
-        com.manu.manudesignsystem.components.ManuDialog(
-            visible = true,
-            title = "Your name",
-            confirmText = "Save",
-            onConfirm = {
-                settings.updateDisplayName(nameDraft.trim())
-                editingName = false
-                menuFromProfile = true
-                menuOpen = true
-            },
-            onDismiss = {
-                editingName = false
-                menuFromProfile = true
-                menuOpen = true
-            }
-        ) {
-            ManuTextField(
-                value = nameDraft,
-                onValueChange = { nameDraft = it.take(30) },
-                placeholder = { Text("Name", maxLines = 1) },
-                modifier = Modifier.fillMaxWidth()
-            )
-        }
-    }
     LaunchedEffect(reopenMenuSignal) { if (reopenMenuSignal > 0) { menuFromProfile = true; menuOpen = true } }
     androidx.compose.runtime.DisposableEffect(Unit) { onDispose { onMenuVisibleChange(false) } }
     val scope = rememberCoroutineScope()
@@ -816,11 +790,7 @@ fun TransactionsScreen(
                         if (menuOpen) MenuProfileCard(
                             name = settings.displayName,
                             instant = menuFromProfile,
-                            onEditName = {
-                                nameDraft = settings.displayName
-                                menuOpen = false
-                                editingName = true
-                            },
+                            onEditName = { place -> menuOpen = false; onEditProfileName(place) },
                             onClick = { place -> menuOpen = false; onOpenProfile(place) }
                         )
                     }

@@ -38,7 +38,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.Help
 import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.BugReport
 import androidx.compose.material.icons.filled.Close
@@ -46,11 +45,9 @@ import androidx.compose.material.icons.filled.CreditCard
 import androidx.compose.material.icons.filled.DeleteForever
 import androidx.compose.material.icons.filled.ImportExport
 import androidx.compose.material.icons.filled.Image
-import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Palette
-import androidx.compose.material.icons.filled.PlayCircle
 import androidx.compose.material.icons.filled.Sell
 import androidx.compose.material.icons.filled.SwapVert
 import androidx.compose.material.icons.filled.Tune
@@ -100,7 +97,6 @@ private enum class SettingsPage(val title: String) {
     PAYMENT("Payment methods"),
     TAGS("Tags"),
     DEFAULTS("Defaults"),
-    WIDGETS("Home screen widgets"),
     DATA("Export & import"),
     DELETE("Delete data"),
     REMOVE_ADS("Remove ads")
@@ -121,9 +117,6 @@ fun SettingsScreen(
     settings: AppSettings,
     database: AppDatabase,
     onManageAccounts: () -> Unit,
-    onOpenHelp: () -> Unit,
-    onOpenAbout: () -> Unit,
-    onShowTutorial: () -> Unit,
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
     startWith: SettingsStart = SettingsStart.LIST
@@ -199,12 +192,8 @@ fun SettingsScreen(
                         tagCount = tags.size,
                         onOpenTags = { page = SettingsPage.TAGS },
                         onOpenDefaults = { page = SettingsPage.DEFAULTS },
-                        onOpenWidgets = { page = SettingsPage.WIDGETS },
                         onOpenData = { page = SettingsPage.DATA },
-                        onOpenDelete = { page = SettingsPage.DELETE },
-                        onOpenHelp = onOpenHelp,
-                        onOpenAbout = onOpenAbout,
-                        onShowTutorial = onShowTutorial
+                        onOpenDelete = { page = SettingsPage.DELETE }
                     )
 
                     SettingsPage.PAYMENT -> PaymentMethodsPage(
@@ -222,8 +211,6 @@ fun SettingsScreen(
                     )
 
                     SettingsPage.DEFAULTS -> DefaultsPage(settings = settings, accounts = accounts)
-
-                    SettingsPage.WIDGETS -> WidgetsPage()
 
                     SettingsPage.DATA -> SettingsCard {
                         Column(modifier = Modifier.padding(vertical = ManuDesignSystem.spacing.lg)) {
@@ -352,12 +339,8 @@ private fun MainSettings(
     tagCount: Int,
     onOpenTags: () -> Unit,
     onOpenDefaults: () -> Unit,
-    onOpenWidgets: () -> Unit,
     onOpenData: () -> Unit,
-    onOpenDelete: () -> Unit,
-    onOpenHelp: () -> Unit,
-    onOpenAbout: () -> Unit,
-    onShowTutorial: () -> Unit
+    onOpenDelete: () -> Unit
 ) {
     // Look of the app: the theme, changed right here
     SettingsCard {
@@ -385,23 +368,6 @@ private fun MainSettings(
                 }
             }
         }
-    }
-
-    // Widgets get their own card near the top, with a picture, so they are easy to discover
-    SettingsCard {
-        SettingsRow(
-            title = "Home screen widgets",
-            icon = Icons.Default.Widgets,
-            subtitle = "Add from your home screen",
-            onClick = onOpenWidgets
-        )
-        WidgetPreview(
-            icons = SEARCH_WIDGET_ICONS,
-            modifier = Modifier
-                .align(Alignment.CenterHorizontally)
-                .clickable(onClickLabel = "Open home screen widgets", onClick = onOpenWidgets)
-        )
-        Spacer(Modifier.height(14.dp))
     }
 
     SettingsCard {
@@ -475,23 +441,52 @@ private fun MainSettings(
             }
         }
     }
+}
 
+/** The "Home screen widgets" card on the Profile page, with a picture so they are easy to discover. */
+@Composable
+fun HomeWidgetsCard(onOpen: () -> Unit) {
     SettingsCard {
-        SettingsRow(title = "Help", icon = Icons.AutoMirrored.Filled.Help, onClick = onOpenHelp)
-        HorizontalDivider()
         SettingsRow(
-            title = "Show tutorial",
-            icon = Icons.Default.PlayCircle,
-            subtitle = "See how the app works",
-            onClick = onShowTutorial
+            title = "Home screen widgets",
+            icon = Icons.Default.Widgets,
+            subtitle = "Add from your home screen",
+            onClick = onOpen
         )
-        HorizontalDivider()
-        SettingsRow(
-            title = "About",
-            icon = Icons.Default.Info,
-            subtitle = "Version and privacy policy",
-            onClick = onOpenAbout
+        WidgetPreview(
+            icons = SEARCH_WIDGET_ICONS,
+            modifier = Modifier
+                .align(Alignment.CenterHorizontally)
+                .clickable(onClickLabel = "Open home screen widgets", onClick = onOpen)
         )
+        Spacer(Modifier.height(14.dp))
+    }
+}
+
+/** The Home screen widgets page, opened from that card. */
+@Composable
+fun WidgetsScreen(onClose: () -> Unit) {
+    ManuScaffold(
+        contentPadding = PaddingValues(horizontal = 20.dp),
+        topBar = {
+            ManuTopBar(
+                title = "Home screen widgets",
+                modifier = Modifier.padding(horizontal = 20.dp),
+                navigationIcon = Icons.AutoMirrored.Filled.ArrowBack,
+                onNavigationClick = onClose
+            )
+        }
+    ) { _ ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp),
+            verticalArrangement = Arrangement.spacedBy(20.dp)
+        ) {
+            WidgetsPage()
+            Spacer(Modifier.height(20.dp))
+        }
     }
 }
 

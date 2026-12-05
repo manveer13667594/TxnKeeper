@@ -4,7 +4,6 @@ import android.content.Context
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.glance.ColorFilter
 import androidx.glance.GlanceModifier
 import androidx.glance.Image
@@ -24,9 +23,6 @@ import androidx.glance.layout.height
 import androidx.glance.layout.padding
 import androidx.glance.layout.size
 import androidx.glance.layout.width
-import androidx.glance.text.FontWeight
-import androidx.glance.text.Text
-import androidx.glance.text.TextStyle
 import com.manu.txnkeeper.R
 
 /*
@@ -34,10 +30,10 @@ import com.manu.txnkeeper.R
  * "ink", the others sit in the card colour. Every button's colours are set on every draw, because
  * the launcher draws a widget onto the old one and a highlight would otherwise stay behind.
  *
- * There are three layouts, picked from the widget's size:
- *   1. a row of pills with icon and text (wide)
- *   2. a row of round icon buttons (narrower)
- *   3. a column of round icon buttons (taller than wide)
+ * The widget looks the same as its picture in the app and in the phone's widget list: round icon
+ * buttons only, never text, however wide it is made. Two layouts, picked from the widget's size:
+ *   1. a row (wide)
+ *   2. a column (taller than wide)
  * Buttons have the same size in both widgets and the bar is only as long as its buttons need, in the
  * middle of the space the launcher gives it. They get a little smaller when space is tight, but never
  * below MIN_ICON_BUTTON: a widget too small for all of them shows fewer (see buttonsThatFit).
@@ -77,9 +73,6 @@ private val BAR_PADDING = 8.dp
 private val ICON_BUTTON = 48.dp
 /** Round buttons never get smaller than this, so icons stay clear and easy to tap. */
 private val MIN_ICON_BUTTON = 40.dp
-/** A pill with text. It may shrink to the minimum; below that the text is dropped. */
-private val LABEL_BUTTON = 88.dp
-private val MIN_LABEL_BUTTON = 80.dp
 
 /** When there is no room for every button, the ones listed first here are kept. */
 private val KEEP_ORDER = listOf(ADD_BUTTON, VOICE_BUTTON, SCAN_BUTTON, SEARCH_BUTTON)
@@ -108,12 +101,11 @@ internal fun ShortcutBar(
     val shown = buttonsThatFit(buttons, longSide)
     // What one button can take along the bar
     val room = (longSide - BAR_PADDING * (shown.size + 1)) / shown.size
-    val showLabels = !vertical && room >= MIN_LABEL_BUTTON
 
     val iconSize = minOf(ICON_BUTTON, thickness - BAR_PADDING * 2, room)
-    val buttonWidth = if (showLabels) minOf(LABEL_BUTTON, room) else iconSize
-    val buttonHeight = if (showLabels) thickness - BAR_PADDING * 2 else iconSize
-    val buttonModifier = GlanceModifier.width(buttonWidth).height(buttonHeight)
+    val buttonModifier = GlanceModifier.width(iconSize).height(iconSize)
+    // Until a button has been used, the mic is highlighted, as in the pictures of the widget
+    val highlighted = lastAction ?: VOICE_BUTTON.action
 
     val bar = GlanceModifier
         .background(palette.bar)
@@ -122,8 +114,8 @@ internal fun ShortcutBar(
 
     @Composable
     fun Item(button: WidgetButton) = ShortcutButton(
-        context, button, button.action == lastAction, showLabels, palette,
-        buttonModifier, buttonHeight / 2,
+        context, button, button.action == highlighted, palette,
+        buttonModifier, iconSize / 2,
     )
 
     Box(modifier = GlanceModifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -150,7 +142,6 @@ private fun ShortcutButton(
     context: Context,
     button: WidgetButton,
     focused: Boolean,
-    showLabel: Boolean,
     palette: WidgetPalette,
     modifier: GlanceModifier,
     radius: Dp,
@@ -165,22 +156,11 @@ private fun ShortcutButton(
             .clickable(actionStartActivity(intent)),
         contentAlignment = Alignment.Center,
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Image(
-                provider = ImageProvider(button.iconRes),
-                // With a visible label the icon needs no description of its own
-                contentDescription = if (showLabel) null else context.getString(button.descriptionRes),
-                modifier = GlanceModifier.size(20.dp),
-                colorFilter = ColorFilter.tint(content),
-            )
-            if (showLabel) {
-                Spacer(GlanceModifier.width(6.dp))
-                Text(
-                    text = context.getString(button.labelRes),
-                    maxLines = 1,
-                    style = TextStyle(color = content, fontSize = 13.sp, fontWeight = FontWeight.Medium),
-                )
-            }
-        }
+        Image(
+            provider = ImageProvider(button.iconRes),
+            contentDescription = context.getString(button.descriptionRes),
+            modifier = GlanceModifier.size(20.dp),
+            colorFilter = ColorFilter.tint(content),
+        )
     }
 }

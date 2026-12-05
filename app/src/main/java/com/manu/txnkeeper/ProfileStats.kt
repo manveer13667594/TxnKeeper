@@ -6,10 +6,10 @@ object ProfileStats {
     private const val DAY_MS = 86_400_000L
 
     /** [current] days in a row (ending today or yesterday), the [best] run ever, and the days with an entry in the last 7. */
-    data class Streak(val current: Int, val best: Int, val activeLast7: Int)
+    data class Streak(val current: Int, val best: Int, val activeLast7: Int, val doneToday: Boolean = false)
 
     /**
-     * [days] are the days that have at least one entry, each as a day number (days since 1 Jan 1970 in the
+     * [days] are the days the app was used, each as a day number (days since 1 Jan 1970 in the
      * phone's time zone). [today] is today's number. A run that ended yesterday still counts as current, so
      * today is not "broken" until the day is over. Days after [today] (entries dated in the future) are ignored.
      */
@@ -37,7 +37,7 @@ object ProfileStats {
             previous = d
         }
 
-        return Streak(current, best, set.count { it > today - 7 })
+        return Streak(current, best, set.count { it > today - 7 }, doneToday = today in set)
     }
 
     /** The day number of [timeMillis] in a time zone [offsetSeconds] from UTC. */

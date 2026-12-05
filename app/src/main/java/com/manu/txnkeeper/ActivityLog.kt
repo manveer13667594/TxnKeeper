@@ -7,7 +7,7 @@ import java.util.TimeZone
 
 /**
  * The app's own history, kept in a small text file on the phone: the first time the app was opened, every
- * update (with its version), and the first entry added on each day (which the streak counts). A new
+ * update (with its version), and the first entry added on each day. A new
  * version never replaces what is there; it only adds a line. The rules are in AppEvents.kt.
  *
  * Note: Android deletes the app's files when the app is removed. If the app is installed again the log
@@ -75,6 +75,19 @@ object ActivityLog {
                 .mapNotNull { it.note.toLongOrNull() }
             (openDays(context) + entered).size
         }.getOrDefault(0)
+    }
+
+    /**
+     * The days the streak counts: the days the app was really opened (an entry added on a day also
+     * means it was opened). The dates written on transactions, and the SEED line taken from them, do
+     * not count.
+     */
+    fun streakDays(context: Context): Set<Long> = synchronized(lock) {
+        runCatching {
+            openDays(context) + events(context)
+                .filter { it.kind == AppEvents.FIRST_ENTRY }
+                .mapNotNull { it.note.trim().toLongOrNull() }
+        }.getOrDefault(emptySet())
     }
 
     /** The phone's own record of when the app was first installed (null if it can't be read). */
