@@ -1,5 +1,20 @@
 package com.manu.txnkeeper
 
+import androidx.compose.material.icons.filled.ImportExport
+import androidx.compose.material.icons.filled.Block
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.layout.boundsInRoot
+import com.manu.txnkeeper.ads.AdBox
+import com.manu.txnkeeper.ads.TOP_LIST_AD
+import com.manu.txnkeeper.ads.rememberAdClearance
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.ui.platform.LocalConfiguration
+import com.manu.txnkeeper.ads.AdFreePass
+import com.manu.txnkeeper.ads.InlineAd
+import com.manu.txnkeeper.ads.InlineAdRules
+import com.manu.txnkeeper.ads.rememberInlineAdPool
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.fadeIn
@@ -50,12 +65,13 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.absoluteOffset
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.filled.WbSunny
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Badge
@@ -128,6 +144,9 @@ import com.manu.manudesignsystem.theme.ManuDesignSystem
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.RemoveCircle
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.automirrored.filled.Chat
 import androidx.compose.material.icons.automirrored.filled.Help
 import androidx.compose.material.icons.filled.AccountCircle
@@ -143,6 +162,15 @@ import com.manu.manudesignsystem.components.ManuDialogBox
 private const val PAGE_SIZE = 50
 
 private val NoTotals = TransactionTotals(0L, 0L, 0)
+
+private fun Rect.toAdBox() = AdBox(left, top, right, bottom)
+
+/** A transaction opened in the editor, with the tags and bill items it has in the database. */
+private class Editing(
+    val txn: TransactionEntity,
+    val tagIds: Set<Long>,
+    val items: List<TransactionItemEntity>
+)
 
 /** One day of transactions: a heading ("Today", "Yesterday", "12 Oct") and one list card. */
 private class DayGroup(val dayStart: Long, val label: String, val txns: List<TransactionEntity>) {
@@ -191,8 +219,18 @@ fun TransactionsScreen(
     accountId: Long?,                       // null = all accounts
     onAccountChange: (Long?) -> Unit,
     onOpenSettings: () -> Unit,
+    onOpenExportImport: () -> Unit,
+    onOpenRemoveAds: () -> Unit,
     onOpenHelp: () -> Unit,
     onOpenAbout: () -> Unit,
+    /** The profile card beside the ⋮ menu: opens the Profile page, growing out of the card at this place. */
+    onOpenProfile: (androidx.compose.ui.unit.IntRect) -> Unit = {},
+    /** The pencil on the profile card: open the Profile page and ask for the name there. */
+    onEditProfileName: (androidx.compose.ui.unit.IntRect) -> Unit = {},
+    /** Goes up by one each time the ⋮ menu should open again by itself (coming back from the Profile page). */
+    reopenMenuSignal: Int = 0,
+    /** true while the ⋮ menu is open, so the screen can dim itself and hide its ads. */
+    onMenuVisibleChange: (Boolean) -> Unit = {},
     onScan: () -> Unit,
     /**
      * Tapping the balance card opens the stats chart for what the list shows now: the query,
@@ -201,12 +239,19 @@ fun TransactionsScreen(
     onOpenStats: (filters: TxnFilters, search: String, accountId: Long?) -> Unit = { _, _, _ -> },
     /** true = the floating + button should show, false = hide it (scrolling down the list). */
     onScrollDirection: (Boolean) -> Unit = {},
+    /** Where the + button is on screen, or null while it is not shown. List ads stay clear of it. */
+    addButtonBounds: () -> Rect? = { null },
+    /** true while the floating camera / + / mic buttons show: the "back to top" arrow then stays hidden. */
+    fabShown: Boolean = true,
     /** true while rows are selected: the caller hides the + button and the swipe shortcuts. */
     onSelectionModeChange: (Boolean) -> Unit = {},
     /** true when something outside (the widget's search icon) asks for the search box to open. */
     searchRequested: Boolean = false,
     /** false while another page covers the list, so Back is left to that page. */
     isOnTop: Boolean = true,
+    /** true while the ads in the list must not be seen or tapped (page covered, tutorial ...). */
+    adsCovered: Boolean = false,
+    /** true while a search box, popup or dialog of the list is open. */
     onSearchRequestHandled: () -> Unit = {},
     /** Runs the given changes as one database transaction (all or nothing). */
     runInTransaction: suspend (suspend () -> Unit) -> Unit = { it() },
@@ -214,6 +259,20 @@ fun TransactionsScreen(
 ) {
     val context = LocalContext.current
     var menuOpen by remember { mutableStateOf(false) }
+    val update = rememberUpdateState()
+    // The theme in use right now (the system's, when the setting follows it)
+    val isDark = when (settings.themeMode) {
+        ThemeMode.SYSTEM -> androidx.compose.foundation.isSystemInDarkTheme()
+        ThemeMode.LIGHT -> false
+        ThemeMode.DARK -> true
+    }
+    LaunchedEffect(menuOpen) { onMenuVisibleChange(menuOpen) }
+    // true when the menu opened by itself because the Profile page was closed (its card is then there at once)
+    var menuFromProfile by remember { mutableStateOf(false) }
+    // true for a moment after the theme item is tapped: the menu's own "close" is ignored
+    var keepMenuOpen by remember { mutableStateOf(false) }
+    LaunchedEffect(reopenMenuSignal) { if (reopenMenuSignal > 0) { menuFromProfile = true; menuOpen = true } }
+    androidx.compose.runtime.DisposableEffect(Unit) { onDispose { onMenuVisibleChange(false) } }
     val scope = rememberCoroutineScope()
     val focusManager = LocalFocusManager.current
     val searchFocus = remember { FocusRequester() }
@@ -226,7 +285,7 @@ fun TransactionsScreen(
     var searchText by remember { mutableStateOf("") }
     var search by remember { mutableStateOf("") }          // searchText after a short pause
     var filterSheetOpen by remember { mutableStateOf(false) }
-    var editing by remember { mutableStateOf<TransactionEntity?>(null) }
+    var editing by remember { mutableStateOf<Editing?>(null) }
     // "Edit" with several rows selected: they open one after the other. The ids still to come, and how many there were.
     var editQueue by remember { mutableStateOf<List<Int>>(emptyList()) }
     var editTotal by remember { mutableIntStateOf(0) }
@@ -243,8 +302,8 @@ fun TransactionsScreen(
     var tagOpen by remember { mutableStateOf(false) }
     val haptics = LocalHapticFeedback.current
     LaunchedEffect(selectionMode) { onSelectionModeChange(selectionMode) }
-    // Back leaves selection mode first
-    BackHandler(enabled = selectionMode) { selectedIds = emptySet() }
+    // Back leaves selection mode first (but not while another page, e.g. Add, is over the list)
+    BackHandler(enabled = isOnTop && selectionMode) { selectedIds = emptySet() }
 
     fun closeSearch() {
         searchOpen = false
@@ -291,8 +350,9 @@ fun TransactionsScreen(
     val query = remember(filters, search, accountId) { filters.toQuery(search, accountId) }
     var limit by remember(filters, search, accountId) { mutableIntStateOf(PAGE_SIZE) }
 
-    val pageFlow = remember(query, limit) { dao.observePage(query, limit) }
-    val page: List<TransactionEntity>? by pageFlow.collectAsState(initial = null)
+    val pageFlow = remember(query, limit) { dao.observePageWithExtras(query, limit) }
+    val pageData: TxnPage? by pageFlow.collectAsState(initial = null)
+    val page: List<TransactionEntity>? = pageData?.rows
 
     // Small trend line in the balance card: the running balance of what the list shows
     // (the database sums it into about 60 slices, so no transaction rows are loaded for it)
@@ -306,16 +366,13 @@ fun TransactionsScreen(
     val overallFlow = remember { dao.getTotalCount() }
     val overall: Int? by overallFlow.collectAsState(initial = null)
 
-    // Tags: the list of tags, and which transaction has which (for the chips on rows and in the Edit dialog)
+    // Tags: the list of tags, and which of the loaded rows has which (for the chips on rows)
     val tagsFlow = remember { dao.observeTags() }
     val allTags by tagsFlow.collectAsState(initial = emptyList())
-    val linksFlow = remember { dao.observeTagLinks() }
-    val tagLinks by linksFlow.collectAsState(initial = emptyList())
-    val tagMap = remember(allTags, tagLinks) { tagsByTransaction(allTags, tagLinks) }
+    // Both maps cover the loaded rows only: for any other row, read the database (see loadEditing)
+    val tagMap = remember(allTags, pageData) { tagsByTransaction(allTags, pageData?.tagLinks.orEmpty()) }
     // The lines of bills, grouped by transaction (for the "3 items" note and the details)
-    val itemsFlow = remember { dao.observeAllItems() }
-    val allItems by itemsFlow.collectAsState(initial = emptyList())
-    val itemMap = remember(allItems) { allItems.groupBy { it.transactionId } }
+    val itemMap = remember(pageData) { pageData?.items.orEmpty().groupBy { it.transactionId } }
 
     // Filter chips: your payment methods, plus any a transaction still uses (e.g. one you removed)
     val usedMethodsFlow = remember { dao.observePaymentMethodsInUse() }
@@ -324,7 +381,7 @@ fun TransactionsScreen(
         (settings.paymentMethods + usedMethods).distinct()
     }
 
-    val groups = remember(page) { buildGroups(page.orEmpty()) }
+    val groups = remember(pageData) { buildGroups(pageData?.rows.orEmpty()) }
     // How many transactions each day holds (the scroll bar needs only the counts)
     val dayCounts = remember(groups) { groups.map { it.txns.size } }
 
@@ -354,6 +411,26 @@ fun TransactionsScreen(
     LaunchedEffect(query) { listState.scrollToItem(0) }
 
     val filtersOn = filters.activeCount > 0 || search.isNotEmpty()
+
+    // ---- Ads in the list: none during ad-free time, search or filters, or on a very narrow screen
+    val adFree = AdFreePass.isActive
+    val showListAds = !adFree && !filtersOn && !searchOpen &&
+            LocalConfiguration.current.screenWidthDp >= InlineAdRules.MIN_SCREEN_WIDTH_DP
+    // day index -> number of the ad that follows that day (days are never split)
+    val adAfterDay = remember(dayCounts, showListAds) {
+        if (showListAds) InlineAdRules.positions(dayCounts) else emptyMap()
+    }
+    val adPool = rememberInlineAdPool(enabled = !adFree)
+    // Keeps the floating buttons off the list ads (see AdClearance.kt)
+    val adClearance = rememberAdClearance(listState, adsShown = showListAds && !adsCovered && !selectionMode)
+    var topButtonBounds by remember { mutableStateOf<Rect?>(null) }
+    val topButtonShown = showScrollTop && groups.isNotEmpty() && !fabShown
+    LaunchedEffect(adClearance, topButtonShown) {
+        snapshotFlow { addButtonBounds() to topButtonBounds }.collect { (add, top) ->
+            adClearance.addButton = add?.toAdBox()
+            adClearance.topButton = if (topButtonShown) top?.toAdBox() else null
+        }
+    }
     val countLabel = when {
         overall == null -> "Transactions"
         filtersOn || accountId != null -> "Transactions (${totals.count} of $overall)"
@@ -427,7 +504,11 @@ fun TransactionsScreen(
             if (format != ShareFormat.TEXT) toast(if (format == ShareFormat.PDF) "Preparing PDF..." else "Preparing CSV...")
             safeWrite(context, "share the transactions") {
                 val rows = dao.loadByIds(ids)
-                if (rows.isNotEmpty()) shareTransactions(context, format, rows, accountNames, tagMap.mapValues { (_, list) -> list.map { it.name } })
+                if (rows.isNotEmpty()) {
+                    // Selected rows may not be loaded in the list, so their tags are read from the database
+                    val tags = tagsByTransaction(allTags, dao.loadTagLinksOf(ids))
+                    shareTransactions(context, format, rows, accountNames, tags.mapValues { (_, list) -> list.map { it.name } })
+                }
             }
         }
     }
@@ -441,6 +522,24 @@ fun TransactionsScreen(
                 shareTransactions(context, format, listOf(txn), accountNames, tagNames)
             }
         }
+    }
+
+    /**
+     * Reads what the editor needs besides the row itself. It always comes from the database, because
+     * the row may not be loaded in the list, and saving replaces the tags and items with what the
+     * editor holds. Returns null (after telling the user) if it can't be read: then don't open it.
+     */
+    suspend fun loadEditing(txn: TransactionEntity): Editing? {
+        var result: Editing? = null
+        safeWrite(context, "open the transaction") {
+            val ids = listOf(txn.id)
+            result = Editing(txn, dao.getTagLinksOf(ids).map { it.tagId }.toSet(), dao.getItemsOf(ids))
+        }
+        return result
+    }
+
+    fun openEditor(txn: TransactionEntity) {
+        scope.launch { editing = loadEditing(txn) }
     }
 
     /** Opens the next transaction of the edit queue, or closes the editor when the queue is empty. */
@@ -459,8 +558,14 @@ fun TransactionsScreen(
             if (txn == null) {
                 openNextInQueue()
             } else {
-                editing = txn
-                toast("Editing ${editTotal - editQueue.size} of $editTotal")
+                val opened = loadEditing(txn)
+                editing = opened
+                if (opened == null) {
+                    editQueue = emptyList()
+                    editTotal = 0
+                } else {
+                    toast("Editing ${editTotal - editQueue.size} of $editTotal")
+                }
             }
         }
     }
@@ -474,10 +579,11 @@ fun TransactionsScreen(
             safeWrite(context, "open the transactions") { rows = dao.loadByIds(ids) }
             val ordered = rows.sortedWith(compareByDescending<TransactionEntity> { it.dateTime }.thenByDescending { it.id })
             val first = ordered.firstOrNull() ?: return@launch
+            val opened = loadEditing(first) ?: return@launch
             clearSelection()
             editQueue = ordered.drop(1).map { it.id }
             editTotal = ordered.size
-            editing = first
+            editing = opened
             if (ordered.size > 1) toast("Editing 1 of ${ordered.size}. Save opens the next, Cancel stops.")
         }
     }
@@ -551,7 +657,12 @@ fun TransactionsScreen(
     var listTopPx by remember { mutableFloatStateOf(0f) }
     var listHeightPx by remember { mutableIntStateOf(0) }
 
-    Box(modifier = modifier.fillMaxSize().onGloballyPositioned { rootTopPx = it.positionInRoot().y }) {
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .onGloballyPositioned { rootTopPx = it.positionInRoot().y }
+            .then(adClearance.touchWatcher)
+    ) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -607,6 +718,7 @@ fun TransactionsScreen(
                     Box {
                         IconButton(
                             onClick = {
+                                menuFromProfile = false
                                 menuOpen = true
                                 tour?.tried(TourTarget.MENU)
                             },
@@ -616,46 +728,70 @@ fun TransactionsScreen(
                         }
                         ManuDropdownMenu(
                             expanded = menuOpen,
-                            onDismissRequest = { menuOpen = false },
+                            onDismissRequest = {
+                                // Changing the theme keeps the menu (and the dimmed screen) where it is
+                                if (keepMenuOpen) keepMenuOpen = false else menuOpen = false
+                            },
                             items = listOfNotNull(
                                 ManuMenuItem(
-                                    leadingIcon = { Icon(AppIcons.FilterFunnel, "Filters") },
-                                    label = if (filters.activeCount > 0) "Filters · ${filters.activeCount}" else "Filters",
-                                    onClick = {
-                                        focusManager.clearFocus()
-                                        filterSheetOpen = true
+                                    label = "Export & import",
+                                    leadingIcon = { Icon(Icons.Default.ImportExport, null) },
+                                    onClick = onOpenExportImport
+                                ),
+                                // Dark mode shows the sun (tap for light), light mode the moon (tap for dark)
+                                ManuMenuItem(
+                                    label = if (isDark) "Light mode" else "Dark mode",
+                                    leadingIcon = {
+                                        Icon(if (isDark) Icons.Default.WbSunny else Icons.Default.DarkMode, null)
                                     },
+                                    onClick = {
+                                        settings.updateThemeMode(if (isDark) ThemeMode.LIGHT else ThemeMode.DARK)
+                                        // The menu closes after a tap by itself; put it straight back, with the card in place
+                                        keepMenuOpen = true
+                                        menuFromProfile = true
+                                        scope.launch {
+                                            menuOpen = true
+                                            kotlinx.coroutines.delay(300)
+                                            keepMenuOpen = false
+                                        }
+                                    }
+                                ),
+                                ManuMenuItem(
+                                    label = "Help",
+                                    leadingIcon = { Icon(Icons.AutoMirrored.Filled.Help, null) },
+                                    onClick = onOpenHelp
+                                ),
+                                ManuMenuItem(
+                                    label = "Review app",
+                                    leadingIcon = { Icon(Icons.Default.Star, null) },
+                                    onClick = { reviewApp(context) { menuFromProfile = true; menuOpen = true } }
                                 ),
                                 ManuMenuItem(
                                     label = "Settings",
                                     leadingIcon = { Icon(Icons.Default.Settings, "Settings") },
                                     onClick = onOpenSettings
                                 ),
-                                ManuMenuItem(label = "Help", onClick = onOpenHelp, leadingIcon = {
-                                    Icon(
-                                        Icons.AutoMirrored.Filled.Help, "Help"
-                                    )
-                                }),
-                                // Only there once an email address is set (FEEDBACK_EMAIL in AboutScreen.kt)
-                                if (FEEDBACK_EMAIL.isNotBlank()) {
-                                    ManuMenuItem(
-                                        label = "Send feedback",
-                                        leadingIcon = {
-                                            Icon(
-                                                Icons.AutoMirrored.Filled.Chat,
-                                                "Send Feedback"
-                                            )
-                                        },
-                                        onClick = { sendFeedback(context) })
-                                } else {
-                                    null
-                                },
-                                ManuMenuItem(
-                                    label = "About",
-                                    leadingIcon = { Icon(Icons.Default.Info, "About") },
-                                    onClick = onOpenAbout
+                                // The two that come and go are last, so the others never move
+                                // Only while Google Play has a newer version waiting
+                                if (update.status == UpdateStatus.AVAILABLE) ManuMenuItem(
+                                    label = "Update available",
+                                    leadingIcon = { Icon(Icons.Default.SystemUpdate, null) },
+                                    onClick = update.onClick
+                                ) else null,
+                                // Nothing to remove while ads are already off
+                                if (AdFreePass.isActive) null else ManuMenuItem(
+                                    label = "Remove ads",
+                                    leadingIcon = { Icon(Icons.Default.RemoveCircle, null) },
+                                    onClick = onOpenRemoveAds
                                 )
                             ),
+                        )
+                        // The card beside the menu; tapping it opens the Profile page
+                        if (menuOpen) MenuProfileCard(
+                            name = settings.displayName,
+                            instant = menuFromProfile,
+                            onEditName = { place -> menuOpen = false; onEditProfileName(place) },
+                            onClick = { place -> menuOpen = false; onOpenProfile(place) }
                         )
                     }
                 }
@@ -700,11 +836,14 @@ fun TransactionsScreen(
             )
 
             // ---- Accounts: All | Main account | PNB ...  (only when there is more than one account)
-            AccountChips(
-                accounts = accounts,
-                selectedId = accountId,
-                onSelect = onAccountChange
-            )
+            // Hidden while searching, so the results sit right under the search box
+            AnimatedVisibility(visible = !searchOpen) {
+                AccountChips(
+                    accounts = accounts,
+                    selectedId = accountId,
+                    onSelect = onAccountChange
+                )
+            }
 
             // ---- Period stepper: ‹ October 2026 › (only when a period filter is on)
             PeriodNavigator(filters = filters, onChange = { filters = it })
@@ -712,14 +851,26 @@ fun TransactionsScreen(
             // ---- Balance, and Income / Expense / Net for everything the filters match.
             // In the list it is the first item, so it scrolls away and gives the rows the whole screen;
             // scroll back to the top and it is there again. With no list it stays put.
-            val totalsHeader: @Composable () -> Unit = {
-                TotalsCard(
-                    totals, balance, balanceLabel, sparkline, trendWindow.second,
-                    modifier = Modifier.clickable {
-                        focusManager.clearFocus()
-                        onOpenStats(filters, search, accountId)
-                    }
-                )
+            // [withAd]: the banner between the balance card and the transaction count (in the list only)
+            val totalsHeader: @Composable (withAd: Boolean) -> Unit = { withAd ->
+                // Hidden while searching, so the results start right under the search box
+                if (!searchOpen) {
+                    TotalsCard(
+                        totals, balance, balanceLabel, sparkline, trendWindow.second,
+                        modifier = Modifier.clickable {
+                            focusManager.clearFocus()
+                            onOpenStats(filters, search, accountId)
+                        }
+                    )
+                }
+                if (withAd) {
+                    InlineAd(
+                        pool = adPool,
+                        clearance = adClearance,
+                        number = TOP_LIST_AD,
+                        hidden = adsCovered || selectionMode
+                    )
+                }
                 Text(
                     text = countLabel,
                     style = MaterialTheme.typography.labelLarge,
@@ -732,7 +883,7 @@ fun TransactionsScreen(
             val loaded = page
             val allCount = overall
             if (loaded != null && allCount != null) {
-                if (loaded.isEmpty() || allCount == 0) totalsHeader()
+                if (loaded.isEmpty() || allCount == 0) totalsHeader(false)
                 when {
                     allCount == 0 -> EmptyMessage(
                         title = "No transactions yet",
@@ -767,12 +918,14 @@ fun TransactionsScreen(
                         DisposableEffect(Unit) { onDispose { listHeightPx = 0 } }
                         LazyColumn(
                             state = listState,
-                            modifier = Modifier.fillMaxSize(),
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .nestedScroll(adClearance.flingWatcher),
                             // Extra room at the bottom so the + button never covers the last row
                             contentPadding = PaddingValues(bottom = 96.dp)
                         ) {
-                            item(key = "totals") { totalsHeader() }
-                            items(items = groups, key = { it.key }) { group ->
+                            item(key = "totals") { totalsHeader(showListAds) }
+                            itemsIndexed(items = groups, key = { _, group -> group.key }) { dayIndex, group ->
                                 // Width of this day's card: a selected row paints itself out to the card's edges
                                 var cardWidth by remember { mutableIntStateOf(0) }
                                 Column {
@@ -843,11 +996,21 @@ fun TransactionsScreen(
                                                         toggle(txn.id)
                                                     },
                                                     onOpen = { if (selectionMode) toggle(txn.id) else viewing = txn },
-                                                    onEdit = { editing = txn },
+                                                    onEdit = { openEditor(txn) },
                                                     onDelete = { deleting = txn }
                                                 )
                                             }
                                         }
+                                    }
+                                    // The ad is part of this day's list item, so the scroll bar's
+                                    // "one list item per day" still holds
+                                    adAfterDay[dayIndex]?.let { number ->
+                                        InlineAd(
+                                            pool = adPool,
+                                            clearance = adClearance,
+                                            number = number,
+                                            hidden = adsCovered || selectionMode
+                                        )
                                     }
                                 }
                             }
@@ -878,8 +1041,9 @@ fun TransactionsScreen(
 
         // ---- "Back to top" arrow, floating over the list (only while scrolled down)
         ScrollToTopButton(
-            visible = showScrollTop && groups.isNotEmpty(),
+            visible = topButtonShown,
             onClick = { scope.launch { listState.animateScrollToItem(0) } },
+            onPlaced = { topButtonBounds = it },
             modifier = Modifier.align(Alignment.BottomCenter)
         )
 
@@ -933,7 +1097,7 @@ fun TransactionsScreen(
             onShare = { format -> shareOne(txn, format) },
             onEdit = {
                 viewing = null
-                editing = txn
+                openEditor(txn)
             },
             onDelete = {
                 viewing = null
@@ -943,7 +1107,8 @@ fun TransactionsScreen(
         )
     }
 
-    editing?.let { txn ->
+    editing?.let { open ->
+        val txn = open.txn
         // key: each transaction of the queue gets a fresh dialog (otherwise it would keep the previous one's input)
         key(txn.id) {
             EditTransactionDialog(
@@ -961,13 +1126,13 @@ fun TransactionsScreen(
                     }
                 },
                 tags = allTags,
-                initialTagIds = (tagMap[txn.id] ?: emptyList()).map { it.id }.toSet(),
-                initialItems = itemMap[txn.id] ?: emptyList(),
+                initialTagIds = open.tagIds,
+                initialItems = open.items,
                 onAddTag = { name, colorIndex, onCreated ->
                     scope.launch {
                         var newId = 0L
                         if (safeWrite(context, "add the tag") {
-                                newId = dao.insertTag(TagEntity(name = name, colorIndex = colorIndex))
+                                newId = dao.findOrInsertTag(name, colorIndex)
                             }) {
                             onCreated(newId)
                         }
@@ -1077,23 +1242,28 @@ fun TransactionsScreen(
 // --------------------------------------------------------------- pieces
 
 /**
- * A small round "back to top" arrow at the bottom right, shown while the list is scrolled down
+ * A small round "back to top" arrow at the bottom centre, shown while the list is scrolled down
  * (so after loading thousands of rows you do not have to scroll all the way back up).
  *
- * It sits at the bottom centre of the screen, 16 dp from the bottom edge (the + button is at the
- * bottom right). Call it inside a Box and pass Modifier.align(Alignment.BottomCenter) in [modifier].
+ * It sits at the bottom centre of the screen, 16 dp from the bottom edge, where the camera / + / mic
+ * buttons are while they show (the two never show together). Call it inside a Box and pass Modifier.align(Alignment.BottomCenter) in [modifier].
  */
 @Composable
 private fun ScrollToTopButton(
     visible: Boolean,
     onClick: () -> Unit,
+    /** Reports where the button is on screen. */
+    onPlaced: (Rect) -> Unit,
     modifier: Modifier = Modifier
 ) {
     AnimatedVisibility(
         visible = visible,
         enter = fadeIn() + scaleIn(),
         exit = fadeOut() + scaleOut(),
-        modifier = modifier.padding(bottom = 16.dp)
+        modifier = modifier
+            .padding(bottom = 16.dp)
+            // Measured outside the grow / shrink animation, so it is the full size
+            .onGloballyPositioned { if (it.size.width > 0) onPlaced(it.boundsInRoot()) }
     ) {
         Surface(
             onClick = onClick,

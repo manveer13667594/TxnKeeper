@@ -4,6 +4,62 @@ plugins {
     alias(libs.plugins.ksp)
 }
 
+// ---------------------------------------------------------------- AdMob IDs
+// Two sets. Debug builds ALWAYS use the test set. Release builds use the real set only when
+// admobUseRealIds=true in gradle.properties; otherwise they use the test set too.
+// Never tap real ads on your own app (or ask testers to): AdMob can suspend the account.
+
+data class AdMobIds(
+    val appId: String,
+    val banner: String,       // fixed size banner (320x50)
+    val listNative: String,   // native ad (320x50) in the transaction list
+    val savedNative: String,  // native ad after saving
+    val savedBanner: String,  // banner (320x100) after saving, if no native ad
+    val rewarded: String
+)
+
+// Google's public TEST IDs: test ads only, earns nothing
+val testAds = AdMobIds(
+    appId = "ca-app-pub-3940256099942544~3347511713",
+    banner = "ca-app-pub-3940256099942544/6300978111",
+    listNative = "ca-app-pub-3940256099942544/2247696110",
+    savedNative = "ca-app-pub-3940256099942544/2247696110",
+    savedBanner = "ca-app-pub-3940256099942544/6300978111",
+    rewarded = "ca-app-pub-3940256099942544/5224354917"
+)
+
+// YOUR IDs from apps.admob.com. The app ID has a ~ in it, the ad unit IDs have a /
+val realAds = AdMobIds(
+    appId = "ca-app-pub-3561579492896658~5855936569",
+    banner = "ca-app-pub-3561579492896658/2719024377",
+    listNative = "ca-app-pub-3561579492896658/6247205847",
+    savedNative = "ca-app-pub-3561579492896658/6247205847",
+    savedBanner = "ca-app-pub-3561579492896658/2719024377",
+    rewarded = "ca-app-pub-3561579492896658/4191888146"
+)
+
+val useRealAds = providers.gradleProperty("admobUseRealIds").orNull?.trim() == "true"
+val releaseAds = if (useRealAds) realAds else testAds
+
+// Stops a half-filled or mixed-up release from being built
+if (useRealAds) {
+    val units = listOf(realAds.banner, realAds.listNative, realAds.savedNative, realAds.savedBanner, realAds.rewarded)
+    require(realAds.appId.startsWith("ca-app-pub-") && "~" in realAds.appId &&
+            units.all { it.startsWith("ca-app-pub-") && "/" in it } &&
+            (units + realAds.appId).none { "3940256099942544" in it }
+    ) { "admobUseRealIds=true, but realAds in app/build.gradle.kts is empty or wrong." }
+}
+
+fun com.android.build.api.dsl.VariantDimension.useAds(ids: AdMobIds) {
+    manifestPlaceholders["admobAppId"] = ids.appId
+    buildConfigField("String", "ADMOB_APP_ID", "\"${ids.appId}\"")
+    buildConfigField("String", "ADMOB_BANNER_ID", "\"${ids.banner}\"")
+    buildConfigField("String", "ADMOB_LIST_NATIVE_ID", "\"${ids.listNative}\"")
+    buildConfigField("String", "ADMOB_SAVED_BANNER_ID", "\"${ids.savedBanner}\"")
+    buildConfigField("String", "ADMOB_SAVED_NATIVE_ID", "\"${ids.savedNative}\"")
+    buildConfigField("String", "ADMOB_REWARDED_ID", "\"${ids.rewarded}\"")
+}
+
 android {
     namespace = "com.manu.txnkeeper"
     compileSdk {
@@ -16,8 +72,8 @@ android {
         applicationId = "com.manu.txnkeeper"
         minSdk = 29
         targetSdk = 36
-        versionCode = 2
-        versionName = "1.0.1"
+        versionCode = 3
+        versionName = "1.1.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -27,8 +83,10 @@ android {
             // Installs next to the release app, with its own data
             applicationIdSuffix = ".debug"
             versionNameSuffix = "-debug"
+            useAds(testAds)
         }
         release {
+            useAds(releaseAds)
             optimization {
                 enable = true
             }
@@ -51,7 +109,19 @@ ksp {
     arg("room.schemaLocation", "$projectDir/schemas")
 }
 
+// The Next-Gen ads SDK already has these classes; having both breaks the build
+configurations.configureEach {
+    exclude(group = "com.google.android.gms", module = "play-services-ads")
+    exclude(group = "com.google.android.gms", module = "play-services-ads-lite")
+}
+
 dependencies {
+    // Ads: AdMob (Google Mobile Ads Next-Gen SDK) and Google's consent form (UMP)
+    implementation("com.google.android.libraries.ads.mobile.sdk:ads-mobile-sdk:1.7.0")
+    implementation("com.google.android.ump:user-messaging-platform:4.0.0")
+    // Tells the Profile page when a newer version is on Google Play, and starts the update
+    implementation("com.google.android.play:app-update:2.1.0")
+    implementation("com.google.android.play:review:2.0.2")
 //    implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.compose.material3)

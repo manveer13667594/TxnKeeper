@@ -33,6 +33,9 @@ data class AccountSummary(
     val txnCount: Int
 )
 
+/** One day (see ProfileStats.dayNumber) and the number of transactions dated on it. */
+data class DayCount(val day: Long, val txnCount: Int)
+
 @Dao
 interface TransactionDao {
 
@@ -85,8 +88,32 @@ interface TransactionDao {
     @RawQuery(observedEntities = [TransactionEntity::class, AccountEntity::class])
     fun rawSparkBuckets(query: SupportSQLiteQuery): Flow<List<SparkBucket>>
 
+    /** Tag links of the rows on screen only (see observePageWithExtras). */
+    @RawQuery(observedEntities = [TransactionTagCrossRef::class, TransactionEntity::class, AccountEntity::class])
+    fun rawTagLinks(query: SupportSQLiteQuery): Flow<List<TransactionTagCrossRef>>
+
+    /** Bill items of the rows on screen only (see observePageWithExtras). */
+    @RawQuery(observedEntities = [TransactionItemEntity::class, TransactionEntity::class, AccountEntity::class])
+    fun rawItems(query: SupportSQLiteQuery): Flow<List<TransactionItemEntity>>
+
     @Query("SELECT COUNT(*) FROM transactions")
     fun getTotalCount(): Flow<Int>
+
+    // ------------------------------------------------------------------ the Profile page
+    /** The days that have at least one entry, newest first, as day numbers in the phone's time zone (see ProfileStats). */
+    @Query("SELECT DISTINCT CAST((dateTime / 1000 + :offsetSeconds) / 86400 AS INTEGER) FROM transactions ORDER BY 1 DESC")
+    suspend fun activeDays(offsetSeconds: Int): List<Long>
+
+    /** How many transactions are dated on each day, for the dots on the Streak page. */
+    @Query("SELECT CAST((dateTime / 1000 + :offsetSeconds) / 86400 AS INTEGER) AS day, COUNT(*) AS txnCount FROM transactions GROUP BY day")
+    fun observeDayCounts(offsetSeconds: Int): Flow<List<DayCount>>
+
+    /** The date of the oldest transaction, or null when there are none. */
+    @Query("SELECT MIN(dateTime) FROM transactions")
+    suspend fun oldestTransactionTime(): Long?
+
+    @Query("SELECT COUNT(*) FROM transactions WHERE dateTime >= :from AND dateTime < :to")
+    suspend fun countBetween(from: Long, to: Long): Int
 
     // ------------------------------------------------------------------ several transactions at once
     // Used by the list's selection mode (see TransactionSelection.kt). Every list of ids passed in here
@@ -231,14 +258,22 @@ interface TransactionDao {
     @Query("DELETE FROM transaction_tags WHERE transactionId = :transactionId")
     suspend fun clearTagLinks(transactionId: Int)
 
+    /** Moves the transactions of tag [dup] to tag [keep] (a transaction that has both keeps one link). */
+    @Query("UPDATE OR IGNORE transaction_tags SET tagId = :keep WHERE tagId = :dup")
+    suspend fun moveTagLinks(dup: Long, keep: Long)
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertTagLinks(links: List<TransactionTagCrossRef>)
 
     // ---- bill items
 
-    /** Every item of every transaction; the list groups them by transaction for counts and details. */
-    @Query("SELECT * FROM transaction_items ORDER BY transactionId, position, id")
-    fun observeAllItems(): Flow<List<TransactionItemEntity>>
+    /** The tag links of these transactions (at most ID_CHUNK ids at a time). */
+    @Query("SELECT * FROM transaction_tags WHERE transactionId IN (:ids)")
+    suspend fun getTagLinksOf(ids: List<Int>): List<TransactionTagCrossRef>
+
+    /** The bill items of these transactions, in bill order (at most ID_CHUNK ids at a time). */
+    @Query("SELECT * FROM transaction_items WHERE transactionId IN (:ids) ORDER BY transactionId, position, id")
+    suspend fun getItemsOf(ids: List<Int>): List<TransactionItemEntity>
 
     @Insert
     suspend fun insertItems(items: List<TransactionItemEntity>)

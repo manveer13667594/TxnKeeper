@@ -38,7 +38,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.HelpOutline
 import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.BugReport
 import androidx.compose.material.icons.filled.Close
@@ -46,11 +45,9 @@ import androidx.compose.material.icons.filled.CreditCard
 import androidx.compose.material.icons.filled.DeleteForever
 import androidx.compose.material.icons.filled.ImportExport
 import androidx.compose.material.icons.filled.Image
-import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Palette
-import androidx.compose.material.icons.filled.PlayCircle
 import androidx.compose.material.icons.filled.Sell
 import androidx.compose.material.icons.filled.SwapVert
 import androidx.compose.material.icons.filled.Tune
@@ -79,6 +76,7 @@ import com.manu.txnkeeper.widget.QuickActionsWidgetReceiver
 import com.manu.txnkeeper.widget.SearchBarWidgetReceiver
 import kotlinx.coroutines.launch
 import com.manu.manudesignsystem.components.ManuCard
+import com.manu.txnkeeper.ads.RemoveAdsCard
 import com.manu.manudesignsystem.components.ManuChip
 import com.manu.manudesignsystem.components.ManuDialog
 import com.manu.manudesignsystem.components.ManuOutlineButton
@@ -99,10 +97,13 @@ private enum class SettingsPage(val title: String) {
     PAYMENT("Payment methods"),
     TAGS("Tags"),
     DEFAULTS("Defaults"),
-    WIDGETS("Home screen widgets"),
     DATA("Export & import"),
-    DELETE("Delete data")
+    DELETE("Delete data"),
+    REMOVE_ADS("Remove ads")
 }
+
+/** Where Settings opens. From any start other than [LIST], Back closes it again. */
+enum class SettingsStart { LIST, EXPORT_IMPORT, REMOVE_ADS }
 
 /**
  * Full-screen Settings page (opened from the three-dot menu on the home screen).
@@ -116,13 +117,16 @@ fun SettingsScreen(
     settings: AppSettings,
     database: AppDatabase,
     onManageAccounts: () -> Unit,
-    onOpenHelp: () -> Unit,
-    onOpenAbout: () -> Unit,
-    onShowTutorial: () -> Unit,
     onClose: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    startWith: SettingsStart = SettingsStart.LIST
 ) {
-    var page by rememberSaveable { mutableStateOf(SettingsPage.MAIN) }
+    val firstPage = when (startWith) {
+        SettingsStart.LIST -> SettingsPage.MAIN
+        SettingsStart.EXPORT_IMPORT -> SettingsPage.DATA
+        SettingsStart.REMOVE_ADS -> SettingsPage.REMOVE_ADS
+    }
+    var page by rememberSaveable(firstPage) { mutableStateOf(firstPage) }
     // For the "Defaults" page: the account to pick from (updates by itself when accounts change)
     val accounts by remember(database) { database.transactionDao().observeAccounts() }
         .collectAsState(initial = emptyList<AccountSummary>())
@@ -147,7 +151,8 @@ fun SettingsScreen(
     var deletingTag by remember { mutableStateOf<TagEntity?>(null) }
 
     // Back from a sub-page returns to the list; from the list it closes Settings (handled by the app)
-    BackHandler(enabled = page != SettingsPage.MAIN) { page = SettingsPage.MAIN }
+    // (a page opened straight from the home screen closes back to it)
+    BackHandler(enabled = page != SettingsPage.MAIN && page != firstPage) { page = SettingsPage.MAIN }
 
     // Opening a page from the list slides it in over the list, and Back slides it away again, the
     // same way every other screen of the app opens and closes (see ScreenTransitions.kt)
@@ -167,7 +172,7 @@ fun SettingsScreen(
                     modifier = Modifier.padding(horizontal = 20.dp),
                     navigationIcon = Icons.AutoMirrored.Filled.ArrowBack,
                     onNavigationClick = {
-                        if (shown == SettingsPage.MAIN) onClose() else page = SettingsPage.MAIN
+                        if (shown == SettingsPage.MAIN || shown == firstPage) onClose() else page = SettingsPage.MAIN
                     }
                 )
             }
@@ -187,12 +192,8 @@ fun SettingsScreen(
                         tagCount = tags.size,
                         onOpenTags = { page = SettingsPage.TAGS },
                         onOpenDefaults = { page = SettingsPage.DEFAULTS },
-                        onOpenWidgets = { page = SettingsPage.WIDGETS },
                         onOpenData = { page = SettingsPage.DATA },
-                        onOpenDelete = { page = SettingsPage.DELETE },
-                        onOpenHelp = onOpenHelp,
-                        onOpenAbout = onOpenAbout,
-                        onShowTutorial = onShowTutorial
+                        onOpenDelete = { page = SettingsPage.DELETE }
                     )
 
                     SettingsPage.PAYMENT -> PaymentMethodsPage(
@@ -211,16 +212,22 @@ fun SettingsScreen(
 
                     SettingsPage.DEFAULTS -> DefaultsPage(settings = settings, accounts = accounts)
 
-                    SettingsPage.WIDGETS -> WidgetsPage()
-
                     SettingsPage.DATA -> SettingsCard {
                         Column(modifier = Modifier.padding(vertical = ManuDesignSystem.spacing.lg)) {
-                            DataTransferControls(database = database, settings = settings)
+                            DataTransferControls(
+                                database = database,
+                                settings = settings,
+                                // Closes Settings, back to the transaction list
+                                onViewTransactions = onClose
+                            )
                         }
                     }
 
                     // Brings its own cards, like the Payment methods and Defaults pages
                     SettingsPage.DELETE -> DeleteDataControls(settings = settings, database = database)
+
+                    // The same card as on the Settings list
+                    SettingsPage.REMOVE_ADS -> RemoveAdsCard()
                 }
                 Spacer(Modifier.height(20.dp))
             }
@@ -234,7 +241,7 @@ fun SettingsScreen(
             onSave = { name, colorIndex ->
                 scope.launch {
                     safeWrite(context, "add the tag") {
-                        tagDao.insertTag(TagEntity(name = name, colorIndex = colorIndex))
+                        tagDao.findOrInsertTag(name, colorIndex)
                     }
                 }
                 addingTag = false
@@ -332,12 +339,8 @@ private fun MainSettings(
     tagCount: Int,
     onOpenTags: () -> Unit,
     onOpenDefaults: () -> Unit,
-    onOpenWidgets: () -> Unit,
     onOpenData: () -> Unit,
-    onOpenDelete: () -> Unit,
-    onOpenHelp: () -> Unit,
-    onOpenAbout: () -> Unit,
-    onShowTutorial: () -> Unit
+    onOpenDelete: () -> Unit
 ) {
     // Look of the app: the theme, changed right here
     SettingsCard {
@@ -365,23 +368,6 @@ private fun MainSettings(
                 }
             }
         }
-    }
-
-    // Widgets get their own card near the top, with a picture, so they are easy to discover
-    SettingsCard {
-        SettingsRow(
-            title = "Home screen widgets",
-            icon = Icons.Default.Widgets,
-            subtitle = "Add from your home screen",
-            onClick = onOpenWidgets
-        )
-        WidgetPreview(
-            icons = SEARCH_WIDGET_ICONS,
-            modifier = Modifier
-                .align(Alignment.CenterHorizontally)
-                .clickable(onClickLabel = "Open home screen widgets", onClick = onOpenWidgets)
-        )
-        Spacer(Modifier.height(14.dp))
     }
 
     SettingsCard {
@@ -455,23 +441,52 @@ private fun MainSettings(
             }
         }
     }
+}
 
+/** The "Home screen widgets" card on the Profile page, with a picture so they are easy to discover. */
+@Composable
+fun HomeWidgetsCard(onOpen: () -> Unit) {
     SettingsCard {
-        SettingsRow(title = "Help", icon = Icons.AutoMirrored.Filled.HelpOutline, onClick = onOpenHelp)
-        HorizontalDivider()
         SettingsRow(
-            title = "Show tutorial",
-            icon = Icons.Default.PlayCircle,
-            subtitle = "See how the app works",
-            onClick = onShowTutorial
+            title = "Home screen widgets",
+            icon = Icons.Default.Widgets,
+            subtitle = "Add from your home screen",
+            onClick = onOpen
         )
-        HorizontalDivider()
-        SettingsRow(
-            title = "About",
-            icon = Icons.Default.Info,
-            subtitle = "Version and privacy policy",
-            onClick = onOpenAbout
+        WidgetPreview(
+            icons = SEARCH_WIDGET_ICONS,
+            modifier = Modifier
+                .align(Alignment.CenterHorizontally)
+                .clickable(onClickLabel = "Open home screen widgets", onClick = onOpen)
         )
+        Spacer(Modifier.height(14.dp))
+    }
+}
+
+/** The Home screen widgets page, opened from that card. */
+@Composable
+fun WidgetsScreen(onClose: () -> Unit) {
+    ManuScaffold(
+        contentPadding = PaddingValues(horizontal = 20.dp),
+        topBar = {
+            ManuTopBar(
+                title = "Home screen widgets",
+                modifier = Modifier.padding(horizontal = 20.dp),
+                navigationIcon = Icons.AutoMirrored.Filled.ArrowBack,
+                onNavigationClick = onClose
+            )
+        }
+    ) { _ ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp),
+            verticalArrangement = Arrangement.spacedBy(20.dp)
+        ) {
+            WidgetsPage()
+            Spacer(Modifier.height(20.dp))
+        }
     }
 }
 

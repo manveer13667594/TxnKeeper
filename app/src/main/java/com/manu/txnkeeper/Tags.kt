@@ -48,6 +48,12 @@ import com.manu.manudesignsystem.components.ManuTextField
 import com.manu.txnkeeper.data.local.TagEntity
 import com.manu.txnkeeper.data.local.TransactionTagCrossRef
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
+import com.manu.txnkeeper.data.local.AppDatabase
+import com.manu.txnkeeper.data.local.TransactionDao
+import androidx.room.withTransaction
+
+private const val ADD_TAG_LABEL = "+ Add tag"
 
 /** Longest tag name (short names keep the chips tidy). Room is left for an emoji at the start. */
 const val MAX_TAG_NAME = 24
@@ -167,8 +173,8 @@ fun TagChipRow(tags: List<TagEntity>, modifier: Modifier = Modifier) {
 }
 
 /**
- * The tag choice on the Add and Edit pages: every tag is a chip you tap to switch on or off, and
- * "+ New tag" at the end makes another one.
+ * The tag choice on the Add and Edit pages: "+ Add tag" first, then every tag as a chip you tap to
+ * switch on or off.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -181,7 +187,8 @@ fun TagPicker(
 ) {
     // Slim chips, no heading: a row for a few tags, up to three rows (scrolling sideways as one block) for many.
     // Tags are dealt into the currently shortest row, so the rows end up about the same length.
-    val items: List<TagEntity?> = tags + listOf(null)          // null = the "+ New" chip
+    // The "+ Add tag" chip (null) comes first, so it is always in view; a tag is never listed twice
+    val items: List<TagEntity?> = listOf<TagEntity?>(null) + TagRules.distinct(tags) { it.name }
     val rowCount = when {
         items.size <= 6 -> 1
         items.size <= 14 -> 2
@@ -190,7 +197,7 @@ fun TagPicker(
     val rows = List(rowCount) { mutableListOf<TagEntity?>() }
     val lengths = IntArray(rowCount)
     items.forEach { tag ->
-        val label = tag?.name ?: "+ New"
+        val label = tag?.name ?: ADD_TAG_LABEL
         val target = lengths.indices.minByOrNull { lengths[it] } ?: 0
         rows[target].add(tag)
         lengths[target] += label.length + 5                       // + chip padding
@@ -203,7 +210,7 @@ fun TagPicker(
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 rowTags.forEach { tag ->
                     if (tag == null) {
-                        SlimTagChip(label = "+ New", dot = null, selected = false, onClick = onNew)
+                        SlimTagChip(label = ADD_TAG_LABEL, dot = null, selected = false, onClick = onNew)
                     } else {
                         val on = tag.id in selected
                         SlimTagChip(
@@ -383,4 +390,150 @@ fun TagDialog(
             }
         }
     }
+}
+
+/** Saves a new tag, unless you already have that tag (same words, emoji and letter case ignored): then its id is returned. */
+suspend fun TransactionDao.findOrInsertTag(name: String, colorIndex: Int): Long {
+    val key = TagRules.key(name)
+    observeTags().first().firstOrNull { TagRules.key(it.name) == key }?.let { return it.id }
+    return insertTag(TagEntity(name = name, colorIndex = colorIndex))
+}
+
+/**
+ * Merges tags that exist twice ("Fuel" and "⛽ Fuel") into one: their transactions move to the tag
+ * that stays, and the repeated tag is deleted. Returns how many were merged. Safe to run every start.
+ */
+suspend fun mergeDuplicateTags(database: AppDatabase): Int {
+    val dao = database.transactionDao()
+    return database.withTransaction {
+        val groups = TagRules.duplicateGroups(dao.observeTags().first().map { TagName(it.id, it.name) })
+        groups.forEach { (keep, extras) ->
+            extras.forEach { dup ->
+                dao.moveTagLinks(dup.id, keep.id)
+                dao.deleteTag(dup.id)
+            }
+        }
+        groups.sumOf { it.second.size }
+    }
+}
+
+/**
+ * The "Add tag" dialog of the Add and Edit pages. Type to search the tags you already have and the
+ * ready-made ones; tap a tag to use it, tap a ready-made one to create it. A name that matches nothing
+ * is created as typed (with the colour chosen below).
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun TagSearchDialog(
+    tags: List<TagEntity>,
+    inUse: Set<Long>,
+    onPick: (Long) -> Unit,
+    onCreate: (name: String, colorIndex: Int) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var text by remember { mutableStateOf("") }
+    var colorIndex by remember { mutableIntStateOf(tags.size % TAG_COLORS.size) }
+    var error by remember { mutableStateOf<String?>(null) }
+    val focus = remember { FocusRequester() }
+    val mine = remember(tags) { TagRules.distinct(tags) { it.name } }
+
+    LaunchedEffect(Unit) {
+        delay(150)
+        try {
+            focus.requestFocus()
+        } catch (e: Exception) {
+            // The user can still tap the box
+        }
+    }
+
+    val found = TagRules.search(mine, text) { it.name }
+    val suggestions = TagRules.suggestionsFor(text, mine.map { it.name }, SUGGESTED_TAGS)
+    val typedKey = TagRules.key(text)
+    val exact = if (text.isBlank()) null else mine.firstOrNull { TagRules.key(it.name) == typedKey }
+
+    ManuDialog(
+        visible = true,
+        title = "Add tag",
+        confirmText = if (exact != null) "Use" else "Add",
+        onConfirm = {
+            val clean = withTagEmoji(text, MAX_TAG_NAME)
+            when {
+                stripLeadingEmoji(clean).isEmpty() -> error = "Type a name, or tap a tag below."
+                exact != null -> onPick(exact.id)
+                else -> onCreate(clean, colorIndex)
+            }
+        },
+        onDismiss = onDismiss
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            ManuTextField(
+                value = text,
+                onValueChange = {
+                    if (it.length <= MAX_TAG_NAME) {
+                        text = it
+                        error = null
+                    }
+                },
+                placeholder = { Text("Search or type a new tag") },
+                modifier = Modifier.focusRequester(focus),
+                keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words)
+            )
+            error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
+
+            Column(
+                modifier = Modifier.heightIn(max = 240.dp).verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                if (found.isNotEmpty()) {
+                    TagDialogLabel(if (text.isBlank()) "Your tags" else "Your tags that match")
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        found.forEach { tag ->
+                            ManuChip(label = tag.name, selected = tag.id in inUse, onClick = { onPick(tag.id) })
+                        }
+                    }
+                }
+                if (suggestions.isNotEmpty()) {
+                    TagDialogLabel("Suggestions (tap to add)")
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        suggestions.forEach { (label, color) ->
+                            ManuChip(label = label, selected = false, onClick = { onCreate(label, color) })
+                        }
+                    }
+                }
+                if (found.isEmpty() && suggestions.isEmpty() && text.isNotBlank()) {
+                    Text(
+                        text = "No tag like this yet. Add creates \u201C${withTagEmoji(text, MAX_TAG_NAME)}\u201D.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+
+            if (exact == null) {
+                TagDialogLabel("Colour for a new tag (used in the charts)")
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    TAG_COLORS.forEachIndexed { index, color ->
+                        val chosen = index == colorIndex
+                        Box(
+                            modifier = Modifier
+                                .size(30.dp)
+                                .clip(CircleShape)
+                                .background(color)
+                                .then(if (chosen) Modifier.border(3.dp, MaterialTheme.colorScheme.onSurface, CircleShape) else Modifier)
+                                .semantics {
+                                    contentDescription = "Colour ${index + 1}"
+                                    selected = chosen
+                                }
+                                .clickable { colorIndex = index }
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TagDialogLabel(text: String) {
+    Text(text, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
 }

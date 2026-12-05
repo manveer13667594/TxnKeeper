@@ -54,6 +54,9 @@ import com.manu.txnkeeper.data.local.TransactionDao
 import com.manu.txnkeeper.data.local.TransactionEntity
 import com.manu.txnkeeper.data.local.TransactionTotals
 import kotlinx.coroutines.flow.Flow
+import com.manu.txnkeeper.data.local.TransactionItemEntity
+import com.manu.txnkeeper.data.local.TransactionTagCrossRef
+import kotlinx.coroutines.flow.combine
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
@@ -259,16 +262,33 @@ fun recentTrendWindow(q: TxnQuery, now: Long = System.currentTimeMillis()): Pair
     else q.copy(dateFrom = fourteenDays) to "Last 14 days"
 }
 
-/** One page of matching rows, newest or oldest first. Raise [limit] to load more. */
-fun TransactionDao.observePage(q: TxnQuery, limit: Int): Flow<List<TransactionEntity>> {
+/** One page of matching rows, with the tag links and bill items of those rows only. */
+class TxnPage(
+    val rows: List<TransactionEntity>,
+    val tagLinks: List<TransactionTagCrossRef>,
+    val items: List<TransactionItemEntity>
+)
+
+/**
+ * One page of matching rows, newest or oldest first. Raise [limit] to load more. Tags and bill items
+ * are read for the same rows only, never for the whole database, and arrive together with the rows.
+ */
+fun TransactionDao.observePageWithExtras(q: TxnQuery, limit: Int): Flow<TxnPage> {
     val where = TxnSql.where(q)
     val direction = if (q.newestFirst) "DESC" else "ASC"
-    return rawTransactions(
-        SimpleSQLiteQuery(
-            "SELECT * FROM transactions WHERE ${where.sql} ORDER BY dateTime $direction, id $direction LIMIT ?",
-            (where.args + limit).toTypedArray()
+    val tail = "FROM transactions WHERE ${where.sql} ORDER BY dateTime $direction, id $direction LIMIT ?"
+    val args = (where.args + limit).toTypedArray()
+    return combine(
+        rawTransactions(SimpleSQLiteQuery("SELECT * $tail", args)),
+        rawTagLinks(SimpleSQLiteQuery("SELECT * FROM transaction_tags WHERE transactionId IN (SELECT id $tail)", args)),
+        rawItems(
+            SimpleSQLiteQuery(
+                "SELECT * FROM transaction_items WHERE transactionId IN (SELECT id $tail) " +
+                        "ORDER BY transactionId, position, id",
+                args
+            )
         )
-    )
+    ) { rows, links, items -> TxnPage(rows, links, items) }
 }
 
 /** Every matching row, oldest first, with no limit: the stats chart plots one point per transaction. */

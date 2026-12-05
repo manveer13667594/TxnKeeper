@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -25,6 +26,7 @@ import androidx.compose.material.icons.filled.AddPhotoAlternate
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -48,6 +50,8 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
@@ -248,24 +252,33 @@ private fun rememberImagePicker(onPicked: (String) -> Unit): ImagePicker {
     }
 }
 
-/** "Attach image" as a small pill that looks like the pickers (Compactform.kt). Show it while there is no image. */
+/** "Attach image" as a small icon button (no text). Show it while there is no image. */
 @Composable
 fun AttachImagePill(onPicked: (String) -> Unit, modifier: Modifier = Modifier) {
     val picker = rememberImagePicker(onPicked)
-    PickChip(
-        icon = Icons.Default.AddPhotoAlternate,
-        text = if (picker.busy) "Saving image…" else "Attach image",
-        muted = picker.busy,
-        modifier = modifier,
-        onClick = picker.open
-    )
+    val scheme = MaterialTheme.colorScheme
+    Box(
+        modifier = modifier
+            .size(44.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .background(scheme.onSurface.copy(alpha = 0.06f))
+            .clickable(enabled = !picker.busy, onClick = picker.open)
+            .semantics { contentDescription = if (picker.busy) "Saving image" else "Attach image" },
+        contentAlignment = Alignment.Center
+    ) {
+        if (picker.busy) {
+            CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
+        } else {
+            Icon(Icons.Default.AddPhotoAlternate, contentDescription = null, tint = scheme.primary, modifier = Modifier.size(22.dp))
+        }
+    }
 }
 
 /**
  * The image part of the Add and Edit forms.
  *
  * - No image yet: shows nothing (the forms show [AttachImagePill] beside "Add items").
- * - An image: a small picture (tap it to see it full screen), the "Include image" box, and "Change".
+ * - An image: a small picture (tap it to see it full screen), the "Save image" box, and "Change".
  *
  * The picked photo is shrunk and copied into the app ([ReceiptStore]); [onPicked] gets the new file's
  * name. What happens to the image the form had before is up to the caller.
@@ -277,12 +290,14 @@ fun ReceiptImageField(
     onIncludeChange: (Boolean) -> Unit,
     onPicked: (String) -> Unit,
     modifier: Modifier = Modifier,
-    includeLabel: String = "Include image",
+    includeLabel: String = "Save image",
     /** When set, a second small box "Fill from image" is shown (ticked = the image's text fills the form). */
     fill: Boolean? = null,
     onFillChange: (Boolean) -> Unit = {},
     /** Shown in red under the box while it is unticked, so losing the image is never a surprise. */
-    excludedWarning: String? = null
+    excludedWarning: String? = null,
+    /** When set, the picture gets a small cross; tapping it takes the image off the form. */
+    onRemove: (() -> Unit)? = null
 ) {
     var viewing by remember { mutableStateOf(false) }
     val picker = rememberImagePicker(onPicked)
@@ -294,7 +309,37 @@ fun ReceiptImageField(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            ReceiptThumb(fileName = imageFile, size = 64.dp, maxSidePx = 240, onClick = { viewing = true })
+            // Room around the picture, so the cross badge on its corner is not cut off
+            Box(modifier = Modifier.padding(top = 8.dp, end = 8.dp)) {
+                ReceiptThumb(fileName = imageFile, size = 64.dp, maxSidePx = 240, onClick = { viewing = true })
+                if (onRemove != null) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .offset(x = 12.dp, y = (-12).dp)
+                            .size(32.dp)
+                            .clip(CircleShape)
+                            .clickable(onClick = onRemove)
+                            .semantics { contentDescription = "Remove image" },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(20.dp)
+                                .clip(CircleShape)
+                                .background(MaterialTheme.colorScheme.onSurface),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                Icons.Default.Close,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.surface,
+                                modifier = Modifier.size(13.dp)
+                            )
+                        }
+                    }
+                }
+            }
             Column(modifier = Modifier.weight(1f)) {
                 Row(
                     modifier = Modifier.clickable { onIncludeChange(!include) },

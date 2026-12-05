@@ -65,7 +65,10 @@ fun EditTransactionDialog(
     var payment by remember { mutableStateOf(original.paymentMethod) }
     var dateTime by remember { mutableStateOf(original.dateTime) }
     var description by remember { mutableStateOf(original.description) }
-    var error by remember { mutableStateOf<String?>(null) }
+    // A missing title or amount is said right under its own field
+    var titleError by remember { mutableStateOf<String?>(null) }
+    var amountError by remember { mutableStateOf<String?>(null) }
+    var itemsError by remember { mutableStateOf<String?>(null) }
     var payMenuOpen by remember { mutableStateOf(false) }
     var datePickerOpen by remember { mutableStateOf(false) }
     var timePickerOpen by remember { mutableStateOf(false) }
@@ -98,10 +101,17 @@ fun EditTransactionDialog(
         onConfirm = {
             val billed = items.hasValidItems()
             val value = if (billed) items.validTotalPaise() else parsePaise(amountText)
-            if (items.isNotEmpty() && !billed) {
-                error = "Add a price to at least one item, or remove the items."
+            if (items.billTooLarge()) {
+                itemsError = AMOUNT_TOO_LARGE
+            } else if (items.isNotEmpty() && !billed) {
+                itemsError = "Add a price to at least one item, or remove the items."
             } else if (title.isBlank() || value == null || value <= 0) {
-                error = "Enter a valid title and amount."
+                titleError = if (title.isBlank()) "Enter a title." else null
+                amountError = when {
+                    !billed && isAmountTooLarge(amountText) -> AMOUNT_TOO_LARGE
+                    value == null || value <= 0 -> "Enter a valid amount."
+                    else -> null
+                }
             } else {
                 val finalImage = if (keepImage) imageFile else null
                 saved = true
@@ -133,11 +143,13 @@ fun EditTransactionDialog(
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             ManuTextField(
                 value = title,
-                onValueChange = { title = it },
+                onValueChange = { title = it; titleError = null },
                 label = { Text("Transaction title") }
             )
+            titleError?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
             if (items.isNotEmpty()) {
-                ItemsEditor(items = items, onChange = { items = it })
+                ItemsEditor(items = items, onChange = { items = it; itemsError = null })
+                itemsError?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
                 TypeToggle(type, { type = it }, Modifier.fillMaxWidth())
             } else {
                 // The amount with Expense | Income beside it
@@ -147,13 +159,14 @@ fun EditTransactionDialog(
                 ) {
                     ManuTextField(
                         value = amountText,
-                        onValueChange = { amountText = it },
+                        onValueChange = { amountText = it; amountError = null },
                         modifier = Modifier.weight(1f),
                         label = { Text("Amount (₹)") },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal)
                     )
                     TypeToggle(type, { type = it }, Modifier.width(150.dp))
                 }
+                amountError?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
             }
             // "Add items" and "Attach image" share a row; an attached image shows right under it
             val onImagePicked: (String) -> Unit = { name ->
@@ -179,7 +192,14 @@ fun EditTransactionDialog(
                 imageFile = imageFile,
                 include = keepImage,
                 includeLabel = "Keep image",
-                excludedWarning = "The image will be deleted from this transaction when you save.",
+                excludedWarning = "This image won't be kept on this transaction.",
+                onRemove = {
+                    // An image picked in this dialog is not needed; the original one is dropped when you save
+                    added?.let { ReceiptStore.delete(context, it) }
+                    added = null
+                    imageFile = null
+                    keepImage = true
+                },
                 onIncludeChange = { keepImage = it },
                 onPicked = onImagePicked
             )
@@ -227,9 +247,6 @@ fun EditTransactionDialog(
                 onChange = { tagIds = it },
                 onNew = { addTagOpen = true }
             )
-            error?.let {
-                Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
-            }
         }
     }
 
@@ -279,12 +296,16 @@ fun EditTransactionDialog(
         )
     }
 
-    // "+ New tag": saved, then switched on for this transaction right away
+    // "+ Add tag": pick or search a tag, or make a new one; it is switched on for this transaction right away
     if (addTagOpen) {
-        TagDialog(
-            initial = null,
-            takenNames = tags.map { it.name.lowercase() }.toSet(),
-            onSave = { name, colorIndex ->
+        TagSearchDialog(
+            tags = tags,
+            inUse = tagIds,
+            onPick = { id ->
+                tagIds = tagIds + id
+                addTagOpen = false
+            },
+            onCreate = { name, colorIndex ->
                 onAddTag(name, colorIndex) { id -> tagIds = tagIds + id }
                 addTagOpen = false
             },

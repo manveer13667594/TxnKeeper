@@ -144,6 +144,16 @@ class AppSettings(context: Context) {
      * Whether the Export screen starts with "Include images" switched on (it can still be changed
      * for one export). Only matters once some transactions have images.
      */
+    /** The name shown on the profile card and the More page. Stays on this phone. */
+    var displayName by mutableStateOf(prefs.getString(KEY_DISPLAY_NAME, "").orEmpty())
+        private set
+
+    fun updateDisplayName(name: String) {
+        val clean = name.take(30)
+        displayName = clean
+        prefs.edit().putString(KEY_DISPLAY_NAME, clean).apply()
+    }
+
     var exportWithImagesByDefault by mutableStateOf(prefs.getBoolean(KEY_EXPORT_IMAGES, false))
         private set
 
@@ -312,6 +322,7 @@ class AppSettings(context: Context) {
         const val KEY_HIDE_DEBUG = "hide_debug_features"
         const val KEY_FILL_FROM_IMAGE = "fill_from_image_default"
         const val KEY_EXPORT_IMAGES = "export_with_images_default"
+        const val KEY_DISPLAY_NAME = "display_name"
         const val KEY_TOUR_PENDING = "home_tour_pending"
         const val KEY_BATCH_TOUR_PENDING = "batch_tour_pending"
     }

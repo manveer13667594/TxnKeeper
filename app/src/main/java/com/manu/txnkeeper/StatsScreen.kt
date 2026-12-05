@@ -1,5 +1,9 @@
 package com.manu.txnkeeper
 
+import com.manu.txnkeeper.ads.AdBanner
+import com.manu.txnkeeper.ads.AdFreePass
+import com.manu.txnkeeper.ads.bleed
+import androidx.compose.material3.HorizontalDivider
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.LinearGradient
@@ -432,6 +436,14 @@ fun StatsScreen(
                         tagsOf = tagsOf,
                         modifier = Modifier.padding(top = 20.dp)
                     )
+                    // A banner at the very end of the page, well clear of the insights. Its space is
+                    // kept from the start. Not shown during ad-free time.
+                    if (!AdFreePass.isActive) {
+                        Spacer(Modifier.height(24.dp))
+                        HorizontalDivider()
+                        Spacer(Modifier.height(12.dp))
+                        AdBanner(modifier = Modifier.bleed(20.dp))
+                    }
                     Spacer(Modifier.height(32.dp))
                 }
             }

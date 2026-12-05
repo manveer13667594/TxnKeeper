@@ -130,7 +130,12 @@ fun VoiceScreen(
     /** Start listening when the screen opens, and stop when you stop speaking. */
     autoListen: Boolean = true,
     /** The tones when listening starts and stops. */
-    sounds: Boolean = true
+    sounds: Boolean = true,
+    /**
+     * True for the copy that follows the finger while you swipe from the home screen: it only draws the
+     * page. No listening, no loading of the speech model, no Back handling, and the tip does not move on.
+     */
+    preview: Boolean = false
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -161,7 +166,7 @@ fun VoiceScreen(
         if (!showTips) return@remember null
         val prefs = context.getSharedPreferences(TIPS_PREFS, Context.MODE_PRIVATE)
         val index = prefs.getInt(TIPS_NEXT, 0).mod(VOICE_TIPS.size)
-        prefs.edit().putInt(TIPS_NEXT, (index + 1) % VOICE_TIPS.size).apply()
+        if (!preview) prefs.edit().putInt(TIPS_NEXT, (index + 1) % VOICE_TIPS.size).apply()
         VOICE_TIPS[index]
     }
     var tipDismissed by remember { mutableStateOf(false) }
@@ -194,11 +199,11 @@ fun VoiceScreen(
     // The animation currently playing (not state: changing it must not recompose anything)
     val shownAnimation = remember { object { var value = ANIM_IDLE } }
 
-    BackHandler(onBack = onClose)
+    BackHandler(enabled = !preview, onBack = onClose)
 
     // Load the model in the background now; closing the screen stops the mic and frees the model a few minutes later
-    LaunchedEffect(Unit) { VoiceEngine.preloadIfReady(context) }
-    DisposableEffect(Unit) { onDispose { VoiceEngine.release() } }
+    LaunchedEffect(Unit) { if (!preview) VoiceEngine.preloadIfReady(context) }
+    DisposableEffect(Unit) { onDispose { if (!preview) VoiceEngine.release() } }
 
     /** Turns a recording into text; if a transaction was heard, hands it on to [onHeard]. */
     suspend fun transcribeAndHandle(samples: FloatArray) {
@@ -320,7 +325,7 @@ fun VoiceScreen(
     // Opened by the swipe: start listening by itself (not on the very first use, when the speech model
     // still has to be downloaded, and not while something else is going on)
     LaunchedEffect(Unit) {
-        if (!autoListen) return@LaunchedEffect
+        if (preview || !autoListen) return@LaunchedEffect
         delay(450)   // let the screen finish sliding in
         VoiceEngine.unavailableReason(context)?.let { message = it; return@LaunchedEffect }
         val idle = !recording && working == null &&

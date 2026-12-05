@@ -25,6 +25,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.CloudOff
+import androidx.compose.material.icons.filled.LocalFireDepartment
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Share
@@ -72,6 +73,7 @@ private val HIGHLIGHTS = listOf(
     Highlight(AppIcons.CameraAlt, "Scan receipts", "Add details from a photo or screenshot."),
     Highlight(Icons.Default.Mic, "Voice entry", "Say one or more transactions."),
     Highlight(Icons.Default.Widgets, "Widgets", "Add entries from your home screen."),
+    Highlight(Icons.Default.LocalFireDepartment, "Profile and streak", "Your name, daily streak and a month by month view."),
     Highlight(Icons.Default.Share, "Export and share", "Share entries, or save them as CSV, PDF or ZIP."),
     Highlight(Icons.Default.Lock, "Your records", "Saved on your phone.")
 )
@@ -87,7 +89,7 @@ private val LICENSES = listOf(
 )
 
 /**
- * Full-screen About page (opened from the three-dot menu on the home screen, or from Settings):
+ * Full-screen About page (opened from the Profile page):
  * the app icon, name and version, what the app does, privacy, feedback and licenses.
  */
 @Composable
@@ -184,9 +186,12 @@ fun AboutScreen(
             // ---- Privacy
             AboutSection(title = "Privacy") {
                 Text(
-                    text = "Your transactions and receipt images are saved on your phone.\n\n" +
+                    text = "Your transactions and receipt images are saved on your phone. So are your name and " +
+                            "the days you opened the app, used for your streak.\n\n" +
                             "Voice entry needs a one-time download. Fast voice entry may send audio online " +
-                            "through your phone's speech service. You can turn it off in Settings, then Defaults.",
+                            "through your phone's speech service. You can turn it off in Settings, then Defaults.\n\n" +
+                            "The app shows ads from Google AdMob, which collects some device and usage data. " +
+                            "TxnKeeper does not pass your transactions or receipt images to it.",
                     style = MaterialTheme.typography.bodyMedium
                 )
                 ManuOutlineButton(

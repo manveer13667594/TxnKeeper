@@ -48,8 +48,9 @@ data class CsvReadResult(
  * (the image itself is in the images folder of the ZIP). The column is optional when reading.
  *
  * - Written as UTF-8 with a BOM, so Excel shows ₹ and other characters correctly.
- * - Reading is forgiving: columns can be in any order, `;` is accepted instead of `,`,
- *   and dates may be yyyy-MM-dd or dd/MM/yyyy (with or without a time).
+ * - Reading is forgiving: columns can be in any order, `;` or tab is accepted instead of `,`,
+ *   the file may be UTF-8, Windows-1252 or UTF-16 ([decode]), and dates may be yyyy-MM-dd, dd/MM/yyyy,
+ *   with or without a time or seconds, or an Excel day number.
  */
 object TxnCsv {
 
@@ -59,11 +60,20 @@ object TxnCsv {
     private val REQUIRED = listOf("date", "title", "amount", "type")
 
     private const val DATE_OUT = "yyyy-MM-dd HH:mm:ss"
+    // What this app writes first, then what Excel and Sheets turn a date into when a file is saved again
+    // (seconds dropped, 12-hour clock, month names, US order as the last resort when dd/MM cannot fit)
     private val DATE_IN = listOf(
         "yyyy-MM-dd HH:mm:ss", "yyyy-MM-dd HH:mm", "yyyy-MM-dd'T'HH:mm:ss", "yyyy-MM-dd'T'HH:mm", "yyyy-MM-dd",
         "dd/MM/yyyy HH:mm:ss", "dd/MM/yyyy HH:mm", "dd/MM/yyyy",
-        "dd-MM-yyyy HH:mm:ss", "dd-MM-yyyy HH:mm", "dd-MM-yyyy"
+        "dd-MM-yyyy HH:mm:ss", "dd-MM-yyyy HH:mm", "dd-MM-yyyy",
+        "dd/MM/yyyy hh:mm:ss a", "dd/MM/yyyy hh:mm a", "dd-MM-yyyy hh:mm:ss a", "dd-MM-yyyy hh:mm a",
+        "yyyy/MM/dd HH:mm:ss", "yyyy/MM/dd HH:mm", "yyyy/MM/dd",
+        "dd-MMM-yyyy HH:mm:ss", "dd-MMM-yyyy HH:mm", "dd-MMM-yyyy", "dd MMM yyyy HH:mm", "dd MMM yyyy",
+        "dd/MM/yy HH:mm:ss", "dd/MM/yy HH:mm", "dd/MM/yy",
+        "MM/dd/yyyy HH:mm:ss", "MM/dd/yyyy HH:mm", "MM/dd/yyyy",
+        "MM/dd/yyyy hh:mm:ss a", "MM/dd/yyyy hh:mm a"
     )
+    private val EXCEL_DAY_NUMBER = Regex("""^\d{5}(\.\d+)?$""")
     private const val MIN_MILLIS = 0L                 // 1 Jan 1970
     private const val MAX_MILLIS = 4_102_444_800_000L // 1 Jan 2100: anything outside is a typo
 
@@ -113,8 +123,31 @@ object TxnCsv {
 
     // ------------------------------------------------------------------ reading
 
-    fun read(text: String): CsvReadResult {
-        val table = parseTable(text)
+    fun read(text: String): CsvReadResult = readTable(parseTable(text))
+
+    /**
+     * The file's bytes as text. UTF-8 (this app, Google Sheets, Excel's "CSV UTF-8") is read as is. Excel's
+     * plain "CSV" is Windows-1252, and its "Unicode Text" is UTF-16: both are recognised, so names with
+     * accents or ₹ do not turn into question marks.
+     */
+    fun decode(bytes: ByteArray): String {
+        fun starts(vararg b: Int) = bytes.size >= b.size && b.indices.all { bytes[it] == b[it].toByte() }
+        return when {
+            starts(0xFF, 0xFE) -> String(bytes, 2, bytes.size - 2, Charsets.UTF_16LE)
+            starts(0xFE, 0xFF) -> String(bytes, 2, bytes.size - 2, Charsets.UTF_16BE)
+            else -> try {
+                Charsets.UTF_8.newDecoder()
+                    .onMalformedInput(java.nio.charset.CodingErrorAction.REPORT)
+                    .onUnmappableCharacter(java.nio.charset.CodingErrorAction.REPORT)
+                    .decode(java.nio.ByteBuffer.wrap(bytes)).toString()
+            } catch (e: java.nio.charset.CharacterCodingException) {
+                String(bytes, java.nio.charset.Charset.forName("windows-1252"))
+            }
+        }
+    }
+
+    /** Reads rows of cells that are already split (a CSV file, or the first sheet of an .xlsx file). */
+    fun readTable(table: List<List<String>>): CsvReadResult {
         val headerIndex = table.indexOfFirst { row -> row.any { it.isNotBlank() } }
         if (headerIndex < 0) return CsvReadResult(fileError = "The file is empty.")
 
@@ -192,6 +225,11 @@ object TxnCsv {
     internal fun parseDate(text: String, parsers: List<SimpleDateFormat>): Long? {
         val s = text.trim()
         if (s.isEmpty()) return null
+        // A date that Excel shows as 46357.39 (a day count since 1899-12-30; the part after the dot is the time)
+        if (EXCEL_DAY_NUMBER.matches(s)) {
+            val days = s.toDouble()
+            return if (days in 20000.0..80000.0) fromExcelDays(days) else null
+        }
         for (parser in parsers) {
             val pos = ParsePosition(0)
             val date = parser.parse(s, pos)
@@ -199,6 +237,18 @@ object TxnCsv {
             if (date != null && pos.index == s.length && date.time in MIN_MILLIS..MAX_MILLIS) return date.time
         }
         return null
+    }
+
+    private fun fromExcelDays(days: Double): Long {
+        val whole = Math.floor(days).toInt()
+        val seconds = Math.round((days - whole) * 86_400.0).toInt()
+        val calendar = java.util.Calendar.getInstance().apply {
+            clear()
+            set(1899, java.util.Calendar.DECEMBER, 30, 0, 0, 0)
+            add(java.util.Calendar.DAY_OF_YEAR, whole)
+            add(java.util.Calendar.SECOND, seconds)
+        }
+        return calendar.timeInMillis
     }
 
     /** The amount cell as whole paise, or null if it is not a clear number. */
@@ -235,7 +285,9 @@ object TxnCsv {
     internal fun parseTable(raw: String): List<List<String>> {
         val text = raw.removePrefix("﻿")
         val firstLine = text.substringBefore('\n')
-        val separator = if (firstLine.count { it == ';' } > firstLine.count { it == ',' }) ';' else ','
+        // The separator is whichever of , ; and tab the header line has most of (Excel uses ; or tab in some settings)
+        val separator = listOf(',', ';', '\t').maxByOrNull { s -> firstLine.count { it == s } }
+            ?.takeIf { s -> firstLine.any { it == s } } ?: ','
 
         val rows = ArrayList<List<String>>()
         var row = ArrayList<String>()

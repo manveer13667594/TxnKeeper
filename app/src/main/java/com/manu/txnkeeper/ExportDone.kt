@@ -20,6 +20,12 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -29,11 +35,10 @@ import androidx.compose.ui.window.DialogProperties
 import com.manu.manudesignsystem.components.ManuButton
 import com.manu.manudesignsystem.components.ManuCard
 import com.manu.manudesignsystem.components.ManuOutlineButton
-import com.manu.manudesignsystem.components.ManuTextButton
 import com.manu.manudesignsystem.theme.ManuDesignSystem
 
 /*
- * What happens after an export: the "Exporting… / Exported" popup with Open, Share and Done, and the
+ * What happens after an export: the "Exporting… / Exported" popup with View, Open, Share and Done, and the
  * "Last export" card that helps to find the file again later.
  */
 
@@ -42,6 +47,7 @@ private const val KEY_URI = "uri"
 private const val KEY_NAME = "name"
 private const val KEY_LOCATION = "location"
 private const val KEY_MIME = "mime"
+private const val KEY_AT = "saved_at"
 
 /** A saved export. [location] is the folder in words, for example "Internal storage › Documents". */
 data class ExportedFile(val uri: Uri, val name: String, val location: String, val mime: String)
@@ -67,9 +73,14 @@ fun rememberExport(context: Context, uri: Uri, mime: String, fallbackName: Strin
         .putString(KEY_NAME, file.name)
         .putString(KEY_LOCATION, file.location)
         .putString(KEY_MIME, mime)
+        .putLong(KEY_AT, System.currentTimeMillis())
         .apply()
     return file
 }
+
+/** When the newest export was saved, or null if nothing was exported yet (or it was before this was recorded). */
+fun lastExportTime(context: Context): Long? =
+    context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getLong(KEY_AT, 0L).takeIf { it > 0L }
 
 /** The newest export, or null if nothing was exported yet. */
 fun lastExport(context: Context): ExportedFile? {
@@ -207,17 +218,8 @@ fun ExportDialog(progress: ExportProgress, onDone: () -> Unit) {
                         Text("Exported", style = MaterialTheme.typography.titleLarge)
                         Text(progress.summary, style = MaterialTheme.typography.bodyMedium)
                         FileDetails(progress.file)
-                        Row(horizontalArrangement = Arrangement.spacedBy(ManuDesignSystem.spacing.sm)) {
-                            ManuOutlineButton(
-                                modifier = Modifier.weight(1f),
-                                onClick = { openExport(context, progress.file) }
-                            ) { Text("Open", maxLines = 1) }
-                            ManuOutlineButton(
-                                modifier = Modifier.weight(1f),
-                                onClick = { shareExport(context, progress.file) }
-                            ) { Text("Share", maxLines = 1) }
-                        }
-                        ManuButton(modifier = Modifier.fillMaxWidth(), onClick = onDone) { Text("Done") }
+                        FileActions(progress.file)
+                        ManuOutlineButton(modifier = Modifier.fillMaxWidth(), onClick = onDone) { Text("Done") }
                     }
 
                     is ExportProgress.Failed -> {
@@ -234,7 +236,6 @@ fun ExportDialog(progress: ExportProgress, onDone: () -> Unit) {
 /** On the Export page, so a saved file can be found again later. */
 @Composable
 fun LastExportCard(file: ExportedFile) {
-    val context = LocalContext.current
     ManuCard(modifier = Modifier.fillMaxWidth()) {
         Column(
             modifier = Modifier.padding(vertical = ManuDesignSystem.spacing.md),
@@ -246,10 +247,7 @@ fun LastExportCard(file: ExportedFile) {
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
             FileDetails(file)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                ManuTextButton(onClick = { openExport(context, file) }) { Text("Open") }
-                ManuTextButton(onClick = { shareExport(context, file) }) { Text("Share") }
-            }
+            FileActions(file)
         }
     }
 }
@@ -264,6 +262,52 @@ private fun FileDetails(file: ExportedFile) {
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
+        }
+    }
+}
+/** A CSV or ZIP export can be looked at as a table inside the app (a ZIP shows the CSV it holds). */
+private fun canViewAsTable(file: ExportedFile): Boolean =
+    file.mime == "text/csv" || file.mime.contains("zip", ignoreCase = true) ||
+            file.name.endsWith(".csv", true) || file.name.endsWith(".zip", true)
+
+/** Reads the saved file and opens it in the table viewer; says so when it cannot be read. */
+@Composable
+private fun rememberTableOpener(file: ExportedFile): () -> Unit {
+    val context = LocalContext.current
+    val coroutines = rememberCoroutineScope()
+    var table by remember { mutableStateOf<CsvTable?>(null) }
+    table?.let { CsvViewerDialog(title = file.name, table = it, onClose = { table = null }) }
+    return {
+        if (stillThere(context, file)) coroutines.launch {
+            val loaded = DataTransfer.readFileTable(context, file.uri)
+            if (loaded == null) toast(context, "Couldn't read this file as a table.") else table = loaded
+        }
+    }
+}
+
+/**
+ * What can be done with a saved file. The main action is the filled button: a CSV or ZIP is shown as
+ * a table inside the app; a PDF opens in the phone's PDF app. The others sit under it, outlined.
+ */
+@Composable
+private fun FileActions(file: ExportedFile) {
+    val context = LocalContext.current
+    val viewTable = rememberTableOpener(file)
+    val table = canViewAsTable(file)
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        ManuButton(
+            modifier = Modifier.fillMaxWidth(),
+            onClick = { if (table) viewTable() else openExport(context, file) }
+        ) { Text(if (table) "View as table" else "Open PDF", maxLines = 1) }
+        Row(horizontalArrangement = Arrangement.spacedBy(ManuDesignSystem.spacing.sm)) {
+            if (table) ManuOutlineButton(
+                modifier = Modifier.weight(1f),
+                onClick = { openExport(context, file) }
+            ) { Text("Open with…", maxLines = 1) }
+            ManuOutlineButton(
+                modifier = Modifier.weight(1f),
+                onClick = { shareExport(context, file) }
+            ) { Text("Share", maxLines = 1) }
         }
     }
 }
