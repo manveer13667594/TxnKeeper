@@ -129,7 +129,9 @@ fun formatQuantity(q: Double): String =
 fun ItemsEditor(
     items: List<ItemDraft>,
     onChange: (List<ItemDraft>) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    /** The currency of the transaction's account (shown before prices and in the total). */
+    currency: String = DEFAULT_CURRENCY
 ) {
     val scheme = MaterialTheme.colorScheme
     // The item whose name box should take the keyboard (a fresh one, or the first when the editor opens)
@@ -181,6 +183,7 @@ fun ItemsEditor(
         items.forEachIndexed { index, item ->
             ItemCard(
                 number = index + 1,
+                currency = currency,
                 item = item,
                 focus = focusKey == item.key,
                 onFocused = { focusKey = null },
@@ -214,7 +217,7 @@ fun ItemsEditor(
             )
         }
 
-        ItemsTotalRow(items)
+        ItemsTotalRow(items, currency = currency)
     }
 }
 
@@ -222,6 +225,7 @@ fun ItemsEditor(
 @Composable
 private fun ItemCard(
     number: Int,
+    currency: String,
     item: ItemDraft,
     focus: Boolean,
     onFocused: () -> Unit,
@@ -289,13 +293,13 @@ private fun ItemCard(
                 value = item.price,
                 onValueChange = { onChange(item.copy(price = it)) },
                 hint = "Price",
-                prefix = "₹",
+                prefix = currencySymbol(currency).trim(),
                 modifier = Modifier.weight(1f),
                 keyboardType = KeyboardType.Decimal
             )
             val tooLarge = item.tooLarge()
             Text(
-                text = if (tooLarge) "Too large" else item.totalPaise()?.let { formatMoney(it) } ?: "—",
+                text = if (tooLarge) "Too large" else item.totalPaise()?.let { formatMoney(it, currency) } ?: "—",
                 style = MaterialTheme.typography.bodyMedium,
                 fontWeight = FontWeight.Bold,
                 color = when {
@@ -407,9 +411,9 @@ private fun CompactField(
     )
 }
 
-/** "Total ₹X · N items": the amount the transaction will be saved with. */
+/** "Total X · N items": the amount the transaction will be saved with. */
 @Composable
-fun ItemsTotalRow(items: List<ItemDraft>, modifier: Modifier = Modifier) {
+fun ItemsTotalRow(items: List<ItemDraft>, modifier: Modifier = Modifier, currency: String = DEFAULT_CURRENCY) {
     val scheme = MaterialTheme.colorScheme
     val count = items.count { it.totalPaise() != null }
     val tooLarge = items.billTooLarge()
@@ -434,7 +438,7 @@ fun ItemsTotalRow(items: List<ItemDraft>, modifier: Modifier = Modifier) {
             )
         }
         Text(
-            text = if (tooLarge) "Too large" else formatMoney(items.validTotalPaise()),
+            text = if (tooLarge) "Too large" else formatMoney(items.validTotalPaise(), currency),
             style = MaterialTheme.typography.headlineSmall,
             fontWeight = FontWeight.Bold,
             color = if (tooLarge) scheme.error else scheme.primary
@@ -444,9 +448,9 @@ fun ItemsTotalRow(items: List<ItemDraft>, modifier: Modifier = Modifier) {
 
 // ------------------------------------------------------------------ read-only list (details)
 
-/** The saved items of a transaction: name, "2 × ₹30" under it, the line total on the right. */
+/** The saved items of a transaction: name, "2 × 30" under it, the line total on the right. */
 @Composable
-fun ItemsList(items: List<TransactionItemEntity>, modifier: Modifier = Modifier) {
+fun ItemsList(items: List<TransactionItemEntity>, modifier: Modifier = Modifier, currency: String = DEFAULT_CURRENCY) {
     Column(modifier = modifier.fillMaxWidth()) {
         items.forEachIndexed { i, it ->
             if (i > 0) HorizontalDivider()
@@ -459,13 +463,13 @@ fun ItemsList(items: List<TransactionItemEntity>, modifier: Modifier = Modifier)
                 Column(Modifier.weight(1f)) {
                     Text(it.name, style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     Text(
-                        text = "${formatQuantity(it.quantity)} × ${formatMoney(it.unitPricePaise)}",
+                        text = "${formatQuantity(it.quantity)} × ${formatMoney(it.unitPricePaise, currency)}",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
                 Text(
-                    formatMoney(it.totalPaise),
+                    formatMoney(it.totalPaise, currency),
                     style = MaterialTheme.typography.bodyMedium,
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 1

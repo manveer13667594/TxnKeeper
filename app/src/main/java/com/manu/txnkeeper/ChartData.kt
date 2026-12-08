@@ -73,22 +73,7 @@ fun buildChartSeries(txns: List<TransactionEntity>, startPaise: Long): ChartSeri
 /** Time on the x axis (minutes since the first transaction) back to a real time. */
 fun ChartSeries.millisAt(x: Float): Long = baseMillis + (x * MILLIS_PER_MINUTE).toLong()
 
-/** Short money for axis labels: 950, 1.2K, 50K, 1.5L, 2.3Cr (Indian units), with a minus sign if negative. */
-fun compactMoney(paise: Long): String {
-    val rupees = abs(paise) / 100.0
-    val text = when {
-        rupees >= 1e7 -> trim(rupees / 1e7) + "Cr"
-        rupees >= 1e5 -> trim(rupees / 1e5) + "L"
-        rupees >= 1e3 -> trim(rupees / 1e3) + "K"
-        else -> trim(rupees)
-    }
-    return (if (paise < 0) "−" else "") + "₹" + text
-}
-
-private fun trim(v: Double): String {
-    val s = String.format(java.util.Locale.US, "%.1f", v)
-    return if (s.endsWith(".0")) s.dropLast(2) else s
-}
+// compactMoney (short money for axis labels) is in Currencies.kt
 
 /**
  * Balances for the small trend line in the home card: the starting balance, then one value per

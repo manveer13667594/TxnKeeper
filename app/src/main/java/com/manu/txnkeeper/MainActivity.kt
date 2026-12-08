@@ -278,7 +278,7 @@ fun TxnkeeperApp(
     // Safety net: there is always at least one account (the database adds it, this covers odd cases)
     LaunchedEffect(Unit) {
         safeWrite(context, null) {
-            if (dao.accountCount() == 0) dao.insertAccount(AccountEntity(name = DEFAULT_ACCOUNT_NAME))
+            if (dao.accountCount() == 0) dao.insertAccount(AccountEntity(name = DEFAULT_ACCOUNT_NAME, currency = Currencies.forPhone()))
         }
     }
     // Housekeeping: delete image files that no transaction uses. Only files a day old or more, so an
@@ -407,14 +407,14 @@ fun TxnkeeperApp(
                     var message = if (outcome.parsed.isEmpty) {
                         "Couldn't tell what this is. Tap a suggestion or type a title."
                     } else {
-                        "Data detected: ${ocrDetectedLine(outcome.parsed)}. Check the form, then save."
+                        "Data detected: ${ocrDetectedLine(outcome.parsed, Currencies.clean(accounts.firstOrNull { it.id == (if (form.isBlank) startingAccountId() else form.accountId) }?.currency))}. Check the form, then save."
                     }
                     // Warn before saving if the same reference number is already in the list
                     val ref = outcome.parsed.description?.removePrefix("Ref: ")?.trim()
                     if (!ref.isNullOrEmpty()) {
                         dao.findByReference(ref)?.let { d ->
                             message += "\n\nPossible duplicate: you already saved \"${d.title}\" " +
-                                    "(${formatMoney(d.amountPaise)}, ${formatDateLong(d.dateTime)}) " +
+                                    "(${formatMoney(d.amountPaise, Currencies.clean(accounts.firstOrNull { it.id == d.accountId }?.currency))}, ${formatDateLong(d.dateTime)}) " +
                                     "with the same reference number."
                         }
                     }
@@ -572,6 +572,7 @@ fun TxnkeeperApp(
                 SavedEntry(
                     transaction = one.transaction,
                     accountName = accounts.firstOrNull { it.id == one.transaction.accountId }?.name.orEmpty(),
+                    currency = Currencies.clean(accounts.firstOrNull { it.id == one.transaction.accountId }?.currency),
                     tagNames = tags.filter { it.id in one.tagIds }.map { it.name },
                     itemNames = one.itemNames
                 )

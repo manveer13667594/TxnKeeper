@@ -78,6 +78,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 data class SavedEntry(
     val transaction: TransactionEntity,
     val accountName: String = "",
+    val currency: String = DEFAULT_CURRENCY,
     val tagNames: List<String> = emptyList(),
     val itemNames: List<String> = emptyList()
 )
@@ -422,7 +423,7 @@ private fun EntryHeading(entry: SavedEntry, titleLines: Int) {
     val transaction = entry.transaction
     val income = transaction.type == TYPE_INCOME
     Text(
-        formatSignedMoney(if (income) transaction.amountPaise else -transaction.amountPaise),
+        formatSignedMoney(if (income) transaction.amountPaise else -transaction.amountPaise, entry.currency),
         style = MaterialTheme.typography.headlineLarge,
         fontWeight = FontWeight.Bold,
         color = if (income) IncomeColor else ExpenseColor,

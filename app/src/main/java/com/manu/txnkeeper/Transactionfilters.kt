@@ -196,16 +196,21 @@ fun TxnFilters.toQuery(search: String, accountId: Long? = null): TxnQuery {
 /** One removable chip in the "active filters" row: its label and what the filters look like without it. */
 class ActiveFilter(val label: String, val without: (TxnFilters) -> TxnFilters)
 
-fun activeFilters(f: TxnFilters, tags: List<com.manu.txnkeeper.data.local.TagEntity>): List<ActiveFilter> {
+fun activeFilters(
+    f: TxnFilters,
+    tags: List<com.manu.txnkeeper.data.local.TagEntity>,
+    currency: String = DEFAULT_CURRENCY
+): List<ActiveFilter> {
+    val sign = currencyLabel(currency)
     val out = mutableListOf<ActiveFilter>()
     if (f.period != PeriodKind.ALL) out += ActiveFilter(periodTitle(f)) { it.copy(period = PeriodKind.ALL, offset = 0) }
     f.type?.let { t -> out += ActiveFilter(if (t == "INCOME") "Income" else "Expense") { it.copy(type = null) } }
     f.payment?.let { out += ActiveFilter(it) { x -> x.copy(payment = null) } }
     if (f.minAmount != null || f.maxAmount != null) {
         val label = when {
-            f.minAmount != null && f.maxAmount != null -> "₹${formatAmount(f.minAmount)}–₹${formatAmount(f.maxAmount)}"
-            f.minAmount != null -> "Over ₹${formatAmount(f.minAmount)}"
-            else -> "Under ₹${formatAmount(f.maxAmount!!)}"
+            f.minAmount != null && f.maxAmount != null -> "$sign${formatAmount(f.minAmount)}–$sign${formatAmount(f.maxAmount)}"
+            f.minAmount != null -> "Over $sign${formatAmount(f.minAmount)}"
+            else -> "Under $sign${formatAmount(f.maxAmount!!)}"
         }
         out += ActiveFilter(label) { it.copy(minAmount = null, maxAmount = null) }
     }
@@ -224,9 +229,11 @@ fun ActiveFilterRow(
     filters: TxnFilters,
     tags: List<com.manu.txnkeeper.data.local.TagEntity>,
     onChange: (TxnFilters) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    /** The currency the amount chips are written in. */
+    currency: String = LocalMoneyCurrency.current
 ) {
-    val chips = activeFilters(filters, tags)
+    val chips = activeFilters(filters, tags, currency)
     if (chips.isEmpty()) return
     Row(
         modifier = modifier
@@ -475,7 +482,9 @@ fun FilterSheet(
     /** More than one account: shows an Account row. [accountId] null = all accounts. */
     accounts: List<com.manu.txnkeeper.data.local.AccountSummary> = emptyList(),
     accountId: Long? = null,
-    onAccountChange: (Long?) -> Unit = {}
+    onAccountChange: (Long?) -> Unit = {},
+    /** The currency the Min / Max amounts are in. */
+    currency: String = LocalMoneyCurrency.current
 ) {
     var rangeDialogOpen by remember { mutableStateOf(false) }
     var minText by remember { mutableStateOf(filters.minAmount?.let { formatAmount(it) } ?: "") }
@@ -591,7 +600,7 @@ fun FilterSheet(
             )
 
             // ---- Amount
-            SectionLabel("Amount (₹)")
+            SectionLabel("Amount (${currencyLabel(currency)})")
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 ManuTextField(
                     value = minText,

@@ -23,7 +23,12 @@ data class TxnRow(
      */
     val imageFile: String? = null,
     /** Names of the tags on this transaction (the "Tags" column, written as `Food; Travel`). */
-    val tags: List<String> = emptyList()
+    val tags: List<String> = emptyList(),
+    /**
+     * The currency code of the amount ("INR", "USD"...), or null when the file does not say
+     * (an older file): the account's own currency is then used.
+     */
+    val currency: String? = null
 )
 
 /** A CSV row that could not be turned into a transaction. [row] counts the header as row 1. */
@@ -44,6 +49,10 @@ data class CsvReadResult(
  *   2026-11-02 12:15:00,Chai,20,EXPENSE,UPI,Main account,,Food; Coffee
  *   (the Tags column is optional when reading: older files without it still import)
  *
+ * The Currency column (after Tags) says which currency the amount is in: `INR`, `USD`, `EUR`...
+ * It is optional when reading (older files import as before). A currency sign or code inside the
+ * Amount cell ("$12.50", "EUR 9") is understood too.
+ *
  * A file exported "with images" has one more last column, Image, holding the image's file name
  * (the image itself is in the images folder of the ZIP). The column is optional when reading.
  *
@@ -56,6 +65,7 @@ object TxnCsv {
 
     private val HEADER = listOf("Date", "Title", "Amount", "Type", "Payment Method", "Account", "Description")
     private const val TAGS_HEADER = "Tags"
+    private const val CURRENCY_HEADER = "Currency"
     private const val IMAGE_HEADER = "Image"
     private val REQUIRED = listOf("date", "title", "amount", "type")
 
@@ -86,7 +96,7 @@ object TxnCsv {
     fun write(rows: List<TxnRow>, withImageColumn: Boolean = false): String {
         val dateFormat = SimpleDateFormat(DATE_OUT, Locale.US)
         val sb = StringBuilder("﻿")
-        sb.append((HEADER + TAGS_HEADER + (if (withImageColumn) listOf(IMAGE_HEADER) else emptyList())).joinToString(",")).append("\r\n")
+        sb.append((HEADER + TAGS_HEADER + CURRENCY_HEADER + (if (withImageColumn) listOf(IMAGE_HEADER) else emptyList())).joinToString(",")).append("\r\n")
         for (r in rows) {
             val cells = listOfNotNull(
                 dateFormat.format(Date(r.dateTime)),
@@ -97,6 +107,7 @@ object TxnCsv {
                 guard(r.accountName),
                 guard(r.description),
                 r.tags.joinToString("; ") { it.replace(';', ',') },
+                Currencies.clean(r.currency),
                 if (withImageColumn) r.imageFile.orEmpty() else null
             )
             sb.append(cells.joinToString(",") { quote(it) }).append("\r\n")
@@ -141,9 +152,21 @@ object TxnCsv {
                     .onUnmappableCharacter(java.nio.charset.CodingErrorAction.REPORT)
                     .decode(java.nio.ByteBuffer.wrap(bytes)).toString()
             } catch (e: java.nio.charset.CharacterCodingException) {
-                String(bytes, java.nio.charset.Charset.forName("windows-1252"))
+                // Not UTF-8: Excel in China saves CSV as GBK; anything else is read as Western (windows-1252)
+                decodeGbk(bytes) ?: String(bytes, java.nio.charset.Charset.forName("windows-1252"))
             }
         }
+    }
+
+    /** The bytes as GBK when they are valid GBK and hold Chinese text, else null. */
+    private fun decodeGbk(bytes: ByteArray): String? = try {
+        val text = java.nio.charset.Charset.forName("GBK").newDecoder()
+            .onMalformedInput(java.nio.charset.CodingErrorAction.REPORT)
+            .onUnmappableCharacter(java.nio.charset.CodingErrorAction.REPORT)
+            .decode(java.nio.ByteBuffer.wrap(bytes)).toString()
+        if (text.any { it in '\u4e00'..'\u9fff' }) text else null
+    } catch (e: Exception) {
+        null
     }
 
     /** Reads rows of cells that are already split (a CSV file, or the first sheet of an .xlsx file). */
@@ -182,7 +205,14 @@ object TxnCsv {
                 errors += CsvRowError(rowNumber, "Title is empty")
                 continue
             }
-            val amountPaise = parseAmountPaise(cell("amount"))
+            // The Currency column wins; otherwise a sign or code written in the amount ("$12", "EUR 9")
+            val currencyCell = cell("currency")
+            val columnCurrency = if (currencyCell.isBlank()) null else Currencies.fromText(currencyCell)
+            if (currencyCell.isNotBlank() && columnCurrency == null) {
+                errors += CsvRowError(rowNumber, "Currency \"$currencyCell\" is not supported (use a code such as INR or USD)")
+                continue
+            }
+            val (amountPaise, amountCurrency) = parseAmountWithCurrency(cell("amount"))
             if (amountPaise == null || amountPaise <= 0L) {
                 errors += CsvRowError(rowNumber, "Amount \"${cell("amount")}\" is not a number above 0")
                 continue
@@ -201,7 +231,8 @@ object TxnCsv {
                 accountName = unguard(cell("account")),
                 description = unguard(cell("description")),
                 imageFile = cell("image").ifBlank { null },
-                tags = cell("tags").split(';').map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+                tags = cell("tags").split(';').map { it.trim() }.filter { it.isNotEmpty() }.distinct(),
+                currency = columnCurrency ?: amountCurrency
             )
         }
         return CsvReadResult(rows = rows, errors = errors)
@@ -218,6 +249,7 @@ object TxnCsv {
             "account", "accountname" -> "account"
             "description", "note", "notes", "details" -> "description"
             "tags", "tag", "labels", "label" -> "tags"
+            "currency", "currencycode", "curr", "ccy" -> "currency"
             "image", "imagefile", "receipt", "attachment" -> "image"
             else -> null
         }
@@ -252,8 +284,16 @@ object TxnCsv {
     }
 
     /** The amount cell as whole paise, or null if it is not a clear number. */
-    internal fun parseAmountPaise(text: String): Long? {
-        var s = text.replace("₹", "").replace(" ", "").replace(" ", "")
+    internal fun parseAmountPaise(text: String): Long? = parseAmountWithCurrency(text).first
+
+    /** The amount cell as whole hundredths, and the currency its sign or code names (null when it names none). */
+    internal fun parseAmountWithCurrency(text: String): Pair<Long?, String?> {
+        val (cleaned, currency) = splitAmountText(text)
+        return amountFromCleanText(cleaned) to currency
+    }
+
+    private fun amountFromCleanText(text: String): Long? {
+        var s = text.replace(" ", "")
         if (s.isEmpty()) return null
         s = when {
             THOUSANDS.matches(s) -> s.replace(",", "")                              // 1,250.50 or 1,25,000

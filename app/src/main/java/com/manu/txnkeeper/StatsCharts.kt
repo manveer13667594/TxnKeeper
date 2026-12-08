@@ -29,6 +29,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -354,6 +355,7 @@ private fun periodFullLabel(startMillis: Long, bucket: Bucket): String = when (b
 
 @Composable
 private fun IncomeExpensePanel(txns: List<TransactionEntity>, rangeDays: Int, modifier: Modifier) {
+    val currency = LocalMoneyCurrency.current
     val chart = rememberComputed(txns, rangeDays) {
         val inRange = withinDays(txns, rangeDays)
         val bucket = bucketFor(inRange)
@@ -371,12 +373,12 @@ private fun IncomeExpensePanel(txns: List<TransactionEntity>, rangeDays: Int, mo
                 p != null -> {
                     val net = p.incomePaise - p.expensePaise
                     "${periodFullLabel(p.startMillis, c.bucket)}\n" +
-                            "In ${formatMoney(p.incomePaise)} · Out ${formatMoney(p.expensePaise)} · Net ${formatSignedMoney(net)}"
+                            "In ${formatMoney(p.incomePaise, currency)} · Out ${formatMoney(p.expensePaise, currency)} · Net ${formatSignedMoney(net, currency)}"
                 }
                 else -> {
                     val income = c.periods.sumOf { it.incomePaise }
                     val expense = c.periods.sumOf { it.expensePaise }
-                    "In ${formatMoney(income)} · Out ${formatMoney(expense)} · Net ${formatSignedMoney(income - expense)}\n" +
+                    "In ${formatMoney(income, currency)} · Out ${formatMoney(expense, currency)} · Net ${formatSignedMoney(income - expense, currency)}\n" +
                             "Tap a bar to see one ${c.bucket.noun}"
                 }
             }
@@ -416,6 +418,7 @@ private fun IncomeExpenseBars(
     onPick: (PeriodTotals?) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val currency = LocalMoneyCurrency.current
     val scheme = MaterialTheme.colorScheme
     val textColor = scheme.onSurfaceVariant.toArgb()
     val gridColor = scheme.outlineVariant.toArgb()
@@ -424,7 +427,7 @@ private fun IncomeExpenseBars(
     val expense = ExpenseColor.toArgb()
     val latestOnPick by rememberUpdatedState(onPick)
 
-    AndroidView(
+    key(currency) { AndroidView(
         modifier = modifier,
         factory = { ctx ->
             BarChart(ctx).apply {
@@ -448,7 +451,7 @@ private fun IncomeExpenseBars(
                 axisLeft.setDrawAxisLine(false)
                 axisLeft.setLabelCount(5, false)
                 axisLeft.gridLineWidth = 0.6f
-                axisLeft.valueFormatter = MoneyAxisFormatter()
+                axisLeft.valueFormatter = MoneyAxisFormatter(currency)
                 xAxis.position = XAxis.XAxisPosition.BOTTOM
                 xAxis.setDrawGridLines(false)
                 xAxis.setDrawAxisLine(false)
@@ -511,7 +514,7 @@ private fun IncomeExpenseBars(
             chart.notifyDataSetChanged()
             chart.invalidate()
         }
-    )
+    ) }
 }
 
 // ------------------------------------------------------------------ Breakdown (donut)
@@ -529,6 +532,7 @@ private fun BreakdownPanel(
     kind: String,
     modifier: Modifier
 ) {
+    val currency = LocalMoneyCurrency.current
     val noun = if (kind == "INCOME") "Income" else "Expenses"
     val result = rememberComputed(txns, rangeDays, breakdownBy, accountNames, tagsOf, kind) {
         val slices = spendBreakdown(withinDays(txns, rangeDays), breakdownBy, accountNames, tagsOf = tagsOf, kind = kind)
@@ -549,7 +553,7 @@ private fun BreakdownPanel(
         val what = breakdownBy.label.lowercase()
         ChartCaption(
             if (r == null || r.totalPaise == 0L) "$noun by $what"
-            else "$noun by $what\n${formatMoney(r.totalPaise)} in total"
+            else "$noun by $what\n${formatMoney(r.totalPaise, currency)} in total"
         )
         if (r != null) {
             if (r.slices.isEmpty()) {
@@ -590,6 +594,7 @@ private fun BreakdownPanel(
 
 @Composable
 private fun DonutChart(slices: List<Slice>, colors: List<Color>, totalPaise: Long, modifier: Modifier = Modifier) {
+    val currency = LocalMoneyCurrency.current
     val centerTextColor = MaterialTheme.colorScheme.onSurface.toArgb()
 
     AndroidView(
@@ -610,7 +615,7 @@ private fun DonutChart(slices: List<Slice>, colors: List<Color>, totalPaise: Lon
         },
         update = { chart ->
             chart.setCenterTextColor(centerTextColor)
-            chart.setCenterText(compactMoney(totalPaise))
+            chart.setCenterText(compactMoney(totalPaise, currency))
             val set = PieDataSet(slices.map { PieEntry(it.paise / 100f, it.label) }, "")
             set.setColors(colors.map { it.toArgb() })
             set.sliceSpace = 2f
@@ -624,6 +629,7 @@ private fun DonutChart(slices: List<Slice>, colors: List<Color>, totalPaise: Lon
 /** One row per slice: colour dot, name, amount, share of the total, and a share bar underneath. */
 @Composable
 private fun SliceLegend(slices: List<Slice>, colors: List<Color>, totalPaise: Long) {
+    val currency = LocalMoneyCurrency.current
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -649,7 +655,7 @@ private fun SliceLegend(slices: List<Slice>, colors: List<Color>, totalPaise: Lo
                             .padding(start = 8.dp, end = 8.dp)
                     )
                     Text(
-                        text = formatMoney(s.paise),
+                        text = formatMoney(s.paise, currency),
                         style = MaterialTheme.typography.bodyMedium,
                         fontWeight = FontWeight.SemiBold,
                         maxLines = 1
@@ -678,6 +684,7 @@ private class TopSpendsResult(val slices: List<Slice>, val totalExpensePaise: Lo
 
 @Composable
 private fun TopSpendsPanel(txns: List<TransactionEntity>, rangeDays: Int, kind: String, modifier: Modifier) {
+    val currency = LocalMoneyCurrency.current
     val income = kind == "INCOME"
     val result = rememberComputed(txns, rangeDays, kind) {
         val inRange = withinDays(txns, rangeDays)
@@ -696,7 +703,7 @@ private fun TopSpendsPanel(txns: List<TransactionEntity>, rangeDays: Int, kind: 
             else {
                 val top = r.slices.sumOf { it.paise }
                 "Top ${r.slices.size} titles are ${percentText(top, r.totalExpensePaise)} of your ${if (income) "income" else "spending"}\n" +
-                        "${formatMoney(top)} of ${formatMoney(r.totalExpensePaise)}"
+                        "${formatMoney(top, currency)} of ${formatMoney(r.totalExpensePaise, currency)}"
             }
         )
         when {
@@ -729,7 +736,7 @@ private fun TopSpendsPanel(txns: List<TransactionEntity>, rangeDays: Int, kind: 
                                         .padding(end = 8.dp)
                                 )
                                 Text(
-                                    text = formatMoney(s.paise),
+                                    text = formatMoney(s.paise, currency),
                                     style = MaterialTheme.typography.bodyMedium,
                                     fontWeight = FontWeight.SemiBold,
                                     maxLines = 1
@@ -753,6 +760,7 @@ private fun TopSpendsPanel(txns: List<TransactionEntity>, rangeDays: Int, kind: 
 
 @Composable
 private fun WeekdayPanel(txns: List<TransactionEntity>, rangeDays: Int, kind: String, modifier: Modifier) {
+    val currency = LocalMoneyCurrency.current
     val income = kind == "INCOME"
     val totals = rememberComputed(txns, rangeDays, kind) { spendByWeekday(withinDays(txns, rangeDays), kind) }
     // The day that was tapped (cleared whenever the data changes); tapping it again clears it
@@ -769,7 +777,7 @@ private fun WeekdayPanel(txns: List<TransactionEntity>, rangeDays: Int, kind: St
                 else -> {
                     val v = totals[shown]
                     (if (picked == null) "Busiest day: " else "") +
-                            "${FULL_WEEKDAYS[shown]}\n${formatMoney(v)} · ${percentText(v, sum)} of your ${if (income) "income" else "spending"}"
+                            "${FULL_WEEKDAYS[shown]}\n${formatMoney(v, currency)} · ${percentText(v, sum)} of your ${if (income) "income" else "spending"}"
                 }
             }
         )
@@ -789,6 +797,7 @@ private fun WeekdayPanel(txns: List<TransactionEntity>, rangeDays: Int, kind: St
 /** Seven columns, Monday to Sunday. The [emphasised] day is drawn in full colour and labelled. */
 @Composable
 private fun WeekdayBars(totals: List<Long>, emphasised: Int?, color: Color, onPick: (Int) -> Unit) {
+    val currency = LocalMoneyCurrency.current
     val biggest = totals.max().coerceAtLeast(1L)
     Row(
         modifier = Modifier
@@ -809,7 +818,7 @@ private fun WeekdayBars(totals: List<Long>, emphasised: Int?, color: Color, onPi
                 verticalArrangement = Arrangement.Bottom
             ) {
                 Text(
-                    text = if (strong && v > 0L) compactMoney(v) else " ",
+                    text = if (strong && v > 0L) compactMoney(v, currency) else " ",
                     style = MaterialTheme.typography.labelSmall,
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 1,

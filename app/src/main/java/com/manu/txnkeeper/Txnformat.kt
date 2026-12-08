@@ -1,15 +1,11 @@
 package com.manu.txnkeeper
 
 import java.math.BigDecimal
-import java.text.NumberFormat
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
-import kotlin.math.abs
-
-private val IndianLocale = Locale("en", "IN")
 
 // ------------------------------------------------------------------ money
 
@@ -21,39 +17,8 @@ fun formatAmount(value: Double): String =
 fun formatAmountPaise(paise: Long): String =
     BigDecimal.valueOf(paise, 2).stripTrailingZeros().toPlainString()
 
-// The functions below take WHOLE PAISE (1250 = ₹12.50), the way amounts are stored.
-
-// NumberFormat is slow to create and not thread-safe, so each thread builds its two formats once.
-private val wholeMoneyFormat = ThreadLocal.withInitial {
-    NumberFormat.getNumberInstance(IndianLocale).apply {
-        minimumFractionDigits = 0
-        maximumFractionDigits = 0
-    }
-}
-private val paiseMoneyFormat = ThreadLocal.withInitial {
-    NumberFormat.getNumberInstance(IndianLocale).apply {
-        minimumFractionDigits = 2
-        maximumFractionDigits = 2
-    }
-}
-
-/** Display money with Indian grouping: ₹1,25,000 or ₹1,250.50 (paise only when present). */
-fun formatMoney(paise: Long): String {
-    val nf = if (paise % 100L == 0L) wholeMoneyFormat.get() else paiseMoneyFormat.get()
-    return "₹" + nf.format(BigDecimal.valueOf(paise, 2))
-}
-
-/** ₹1,250 or −₹300: for balances, which have no "+" sign. */
-fun formatBalance(paise: Long): String =
-    if (paise < 0) "−" + formatMoney(abs(paise)) else formatMoney(paise)
-
-/** +₹300 / −₹300 (zero has no sign). */
-fun formatSignedMoney(paise: Long): String =
-    when {
-        paise == 0L -> formatMoney(0L)
-        paise < 0 -> "−" + formatMoney(abs(paise))
-        else -> "+" + formatMoney(paise)
-    }
+// Showing money as text (formatMoney, formatBalance, formatSignedMoney, compactMoney) is in Currencies.kt,
+// because the symbol and the grouping depend on the account's currency.
 
 // ------------------------------------------------------------------ dates
 

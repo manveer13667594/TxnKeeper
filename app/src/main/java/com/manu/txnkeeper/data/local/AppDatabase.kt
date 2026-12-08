@@ -14,7 +14,7 @@ import com.manu.txnkeeper.MAX_PAISE
         TransactionTagCrossRef::class,
         TransactionItemEntity::class
     ],
-    version = 6,
+    version = 7,
     exportSchema = true
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -150,6 +150,17 @@ val MIGRATION_5_6 = object : Migration(5, 6) {
                     "ON UPDATE NO ACTION ON DELETE CASCADE)"
         )
         db.execSQL("CREATE INDEX IF NOT EXISTS `index_transaction_items_transactionId` ON `transaction_items` (`transactionId`)")
+    }
+}
+
+/**
+ * Version 6 -> 7: currencies. Every account gets a currency code; all existing accounts are INR, so
+ * nothing changes for current users. One column is added and no row is touched.
+ * (The SQL must produce exactly the column Room expects for AccountEntity.currency.)
+ */
+val MIGRATION_6_7 = object : Migration(6, 7) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE `accounts` ADD COLUMN `currency` TEXT NOT NULL DEFAULT 'INR'")
     }
 }
 

@@ -101,6 +101,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 //import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -178,6 +179,24 @@ private class DayGroup(val dayStart: Long, val label: String, val txns: List<Tra
 }
 
 /** Groups the (already sorted) transactions by day. */
+/**
+ * What a day adds up to, as the small figure at the right of the day's heading. One currency: "+₹300".
+ * Several currencies on the same day: each kept apart, "+₹300  ·  −$20", never added together.
+ */
+private fun dayNetText(txns: List<TransactionEntity>, money: AccountCurrencies): String {
+    val perCurrency = LinkedHashMap<String, Long>()
+    txns.forEach {
+        val signed = when (it.type) {
+            "INCOME" -> it.amountPaise
+            "EXPENSE" -> -it.amountPaise
+            else -> 0L
+        }
+        perCurrency.merge(money.of(it.accountId), signed, Long::plus)
+    }
+    if (perCurrency.isEmpty()) return formatSignedMoney(0L)
+    return perCurrency.entries.joinToString("  ·  ") { formatSignedMoney(it.value, it.key) }
+}
+
 private fun buildGroups(list: List<TransactionEntity>): List<DayGroup> {
     val out = ArrayList<DayGroup>()
     var day = Long.MIN_VALUE
@@ -348,6 +367,18 @@ fun TransactionsScreen(
 
     // ---- Data: one page at a time, plus totals computed by the database
     val query = remember(filters, search, accountId) { filters.toQuery(search, accountId) }
+
+    // ---- Currencies. Every row is shown in its own account's currency. Amounts of different currencies
+    // are never added together: with "All accounts" and several currencies in use, the card's numbers
+    // (balance, income, expense, trend line) cover ONE currency at a time, and tapping the card's
+    // currency button switches to the next one.
+    val money = remember(accounts) { AccountCurrencies(accounts) }
+    var pickedCurrency by rememberSaveable { mutableStateOf<String?>(null) }
+    val cardCurrency = money.scope(accountId, pickedCurrency)
+    val cardScoped = accountId == null && money.isMixed
+    val cardQuery = remember(query, cardCurrency, cardScoped) {
+        if (cardScoped) query.copy(currency = cardCurrency) else query
+    }
     var limit by remember(filters, search, accountId) { mutableIntStateOf(PAGE_SIZE) }
 
     val pageFlow = remember(query, limit) { dao.observePageWithExtras(query, limit) }
@@ -356,12 +387,17 @@ fun TransactionsScreen(
 
     // Small trend line in the balance card: the running balance of what the list shows
     // (the database sums it into about 60 slices, so no transaction rows are loaded for it)
-    val trendWindow = remember(query) { recentTrendWindow(query) }
+    val trendWindow = remember(cardQuery) { recentTrendWindow(cardQuery) }
     val sparkFlow = remember(trendWindow) { dao.observeSparkBuckets(trendWindow.first) }
     val sparkBuckets by sparkFlow.collectAsState(initial = null)
 
-    val totalsFlow = remember(query) { dao.observeTotals(query) }
+    val totalsFlow = remember(cardQuery) { dao.observeTotals(cardQuery) }
     val totals by totalsFlow.collectAsState(initial = NoTotals)
+    // How many rows match (all currencies together: a count, not money). Same flow unless the card is limited to one currency.
+    val countFlow = remember(query, cardQuery, totalsFlow) {
+        if (cardQuery == query) totalsFlow else dao.observeTotals(query)
+    }
+    val matchTotals by countFlow.collectAsState(initial = NoTotals)
 
     val overallFlow = remember { dao.getTotalCount() }
     val overall: Int? by overallFlow.collectAsState(initial = null)
@@ -433,15 +469,16 @@ fun TransactionsScreen(
     }
     val countLabel = when {
         overall == null -> "Transactions"
-        filtersOn || accountId != null -> "Transactions (${totals.count} of $overall)"
+        filtersOn || accountId != null -> "Transactions (${matchTotals.count} of $overall)"
         else -> "Transactions ($overall)"
     }
 
     // Balance of the chosen account, or of all accounts together
     val selectedAccount = accounts.firstOrNull { it.id == accountId }
-    val balance = selectedAccount?.balancePaise ?: accounts.sumOf { it.balancePaise }
+    val balance = selectedAccount?.balancePaise ?: money.balance(cardCurrency)
     val balanceLabel = when {
         selectedAccount != null -> "Balance · ${selectedAccount.name}"
+        cardScoped -> "Balance · all ${Currencies.clean(cardCurrency)} accounts"
         accounts.size > 1 -> "Balance · all accounts"
         else -> "Balance"
     }
@@ -454,6 +491,7 @@ fun TransactionsScreen(
         }.orEmpty()
     }
     val accountNames = remember(accounts) { accounts.associate { it.id to it.name } }
+    val accountCurrencies = remember(accounts) { accounts.associate { it.id to Currencies.clean(it.currency) } }
     // Name the account on each row only when rows from several accounts are mixed together
     val showAccountOnRows = accounts.size > 1 && accountId == null
 
@@ -507,7 +545,7 @@ fun TransactionsScreen(
                 if (rows.isNotEmpty()) {
                     // Selected rows may not be loaded in the list, so their tags are read from the database
                     val tags = tagsByTransaction(allTags, dao.loadTagLinksOf(ids))
-                    shareTransactions(context, format, rows, accountNames, tags.mapValues { (_, list) -> list.map { it.name } })
+                    shareTransactions(context, format, rows, accountNames, tags.mapValues { (_, list) -> list.map { it.name } }, accountCurrencies)
                 }
             }
         }
@@ -519,7 +557,7 @@ fun TransactionsScreen(
             if (format != ShareFormat.TEXT) toast(if (format == ShareFormat.PDF) "Preparing PDF..." else "Preparing CSV...")
             safeWrite(context, "share the transaction") {
                 val tagNames = mapOf(txn.id to (tagMap[txn.id] ?: emptyList()).map { it.name })
-                shareTransactions(context, format, listOf(txn), accountNames, tagNames)
+                shareTransactions(context, format, listOf(txn), accountNames, tagNames, accountCurrencies)
             }
         }
     }
@@ -591,7 +629,19 @@ fun TransactionsScreen(
     fun moveSelected(toId: Long) {
         val ids = selectedIds.toList()
         val target = accountNames[toId].orEmpty()
+        val targetCurrency = money.of(toId)
         scope.launch {
+            // An amount is never relabelled into another currency: ₹500 must not turn into $500
+            var sameCurrency = true
+            if (!safeWrite(context, "move the transactions") {
+                    val used = ids.chunked(ID_CHUNK).flatMap { dao.currenciesOfIds(it) }.toSet()
+                    sameCurrency = used.all { Currencies.clean(it) == targetCurrency }
+                }
+            ) return@launch
+            if (!sameCurrency) {
+                toast("Can't move: $target uses $targetCurrency, the selected transactions use another currency")
+                return@launch
+            }
             if (safeWrite(context, "move the transactions") {
                     runInTransaction { ids.chunked(ID_CHUNK).forEach { dao.moveByIds(it, toId) } }
                 }
@@ -832,7 +882,8 @@ fun TransactionsScreen(
                 filters = filters,
                 tags = allTags,
                 onChange = { filters = it },
-                modifier = Modifier.padding(bottom = 4.dp)
+                modifier = Modifier.padding(bottom = 4.dp),
+                currency = cardCurrency
             )
 
             // ---- Accounts: All | Main account | PNB ...  (only when there is more than one account)
@@ -857,6 +908,10 @@ fun TransactionsScreen(
                 if (!searchOpen) {
                     TotalsCard(
                         totals, balance, balanceLabel, sparkline, trendWindow.second,
+                        currency = cardCurrency,
+                        onSwitchCurrency = if (cardScoped) {
+                            { pickedCurrency = money.next(cardCurrency) }
+                        } else null,
                         modifier = Modifier.clickable {
                             focusManager.clearFocus()
                             onOpenStats(filters, search, accountId)
@@ -951,17 +1006,10 @@ fun TransactionsScreen(
                                             color = MaterialTheme.colorScheme.onSurface,
                                             modifier = Modifier.weight(1f)
                                         )
-                                        // What the day added up to (income minus expense)
-                                        val dayNet = group.txns.sumOf {
-                                            when (it.type) {
-                                                "INCOME" -> it.amountPaise
-                                                "EXPENSE" -> -it.amountPaise
-                                                else -> 0L
-                                            }
-                                        }
+                                        // What the day added up to (income minus expense), per currency
                                         if (!selectionMode) {
                                             Text(
-                                                text = formatSignedMoney(dayNet),
+                                                text = dayNetText(group.txns, money),
                                                 style = MaterialTheme.typography.labelLarge,
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                                             )
@@ -985,6 +1033,7 @@ fun TransactionsScreen(
                                                 if (index > 0) HorizontalDivider()
                                                 TransactionRow(
                                                     txn = txn,
+                                                    currency = money.of(txn.accountId),
                                                     accountName = if (showAccountOnRows) accountNames[txn.accountId] else null,
                                                     tags = tagMap[txn.id] ?: emptyList(),
                                                     itemCount = itemMap[txn.id]?.size ?: 0,
@@ -1027,7 +1076,7 @@ fun TransactionsScreen(
             TransactionScrollbar(
                 listState = listState,
                 dayCounts = dayCounts,
-                totalCount = totals.count,
+                totalCount = matchTotals.count,
                 // Dragging far down needs more rows than are loaded: load them in steps of 500
                 onLoadUpTo = { wanted ->
                     val rounded = (wanted + 499) / 500 * 500
@@ -1083,14 +1132,16 @@ fun TransactionsScreen(
             onDismiss = { filterSheetOpen = false },
             paymentMethods = filterMethods,
             tags = allTags,
-            resultCount = totals.count,
-            totalCount = overall
+            resultCount = matchTotals.count,
+            totalCount = overall,
+            currency = cardCurrency
         )
     }
 
     viewing?.let { txn ->
         TransactionDetailDialog(
             txn = txn,
+            currency = money.of(txn.accountId),
             accountName = accountNames[txn.accountId] ?: "",
             tags = tagMap[txn.id] ?: emptyList(),
             items = itemMap[txn.id] ?: emptyList(),
@@ -1162,7 +1213,7 @@ fun TransactionsScreen(
             visible = true,
             title = "Delete this transaction?",
             message = "${txn.title}\n" +
-                    "${if (txn.type == "INCOME") "+" else "−"}${formatMoney(txn.amountPaise)} " +
+                    "${if (txn.type == "INCOME") "+" else "−"}${formatMoney(txn.amountPaise, money.of(txn.accountId))} " +
                     "on ${formatDateLong(txn.dateTime)}\n\n" +
                     "This can't be undone.",
             confirmText = "Delete",
@@ -1201,7 +1252,7 @@ fun TransactionsScreen(
             title = "Move to account",
             message = "Move ${countText(selectedIds.size)} to:",
             confirmText = "Move",
-            options = accounts.map { it.id to it.name },
+            options = accounts.map { it.id to (if (money.isMixed) "${it.name} · ${Currencies.clean(it.currency)}" else it.name) },
             onConfirm = { id ->
                 moveOpen = false
                 moveSelected(id)
@@ -1287,6 +1338,10 @@ private fun TotalsCard(
     balanceLabel: String,
     trend: List<Long>,
     trendLabel: String?,
+    /** The currency of every number on the card. */
+    currency: String = DEFAULT_CURRENCY,
+    /** Not null when several currencies are in use: shows a small button that switches the card to the next one. */
+    onSwitchCurrency: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val net = totals.incomePaise - totals.expensePaise
@@ -1305,14 +1360,28 @@ private fun TotalsCard(
         Column {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(modifier = Modifier.weight(1f)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            text = balanceLabel,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = scheme.onSurfaceVariant,
+                            maxLines = 1,
+                            modifier = Modifier.weight(1f, fill = false)
+                        )
+                        if (onSwitchCurrency != null) {
+                            // Several currencies: the numbers on this card are for one at a time
+                            Text(
+                                text = "  ⇄ ${Currencies.clean(currency)}",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = scheme.primary,
+                                maxLines = 1,
+                                modifier = Modifier.clickable(onClick = onSwitchCurrency)
+                            )
+                        }
+                    }
                     Text(
-                        text = balanceLabel,
-                        style = MaterialTheme.typography.labelMedium,
-                        color = scheme.onSurfaceVariant,
-                        maxLines = 1
-                    )
-                    Text(
-                        text = formatBalance(balance),
+                        text = formatBalance(balance, currency),
                         style = MaterialTheme.typography.headlineMedium,
                         fontWeight = FontWeight.Bold,
                         color = if (balance < 0) ExpenseColor else scheme.onSurface,
@@ -1340,7 +1409,7 @@ private fun TotalsCard(
                                     color = scheme.onSurfaceVariant
                                 )
                                 Text(
-                                    text = formatSignedMoney(moved),
+                                    text = formatSignedMoney(moved, currency),
                                     style = MaterialTheme.typography.labelSmall,
                                     fontWeight = FontWeight.SemiBold,
                                     color = if (moved >= 0) IncomeColor else ExpenseColor
@@ -1354,8 +1423,8 @@ private fun TotalsCard(
                 modifier = Modifier.padding(top = 8.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                StatPill("Income", formatMoney(totals.incomePaise), IncomeColor, Icons.Default.ArrowDownward, Modifier.weight(1f))
-                StatPill("Expense", formatMoney(totals.expensePaise), ExpenseColor, Icons.Default.ArrowUpward, Modifier.weight(1f))
+                StatPill("Income", formatMoney(totals.incomePaise, currency), IncomeColor, Icons.Default.ArrowDownward, Modifier.weight(1f))
+                StatPill("Expense", formatMoney(totals.expensePaise, currency), ExpenseColor, Icons.Default.ArrowUpward, Modifier.weight(1f))
             }
             // A hint that the whole card opens the charts
             Row(
@@ -1429,9 +1498,11 @@ internal fun AccountChips(
         horizontalArrangement = Arrangement.spacedBy(ManuDesignSystem.spacing.sm)
     ) {
         ManuChip(label = "All", selected = selectedId == null, onClick = { onSelect(null) })
+        // With several currencies in use, each chip says which one it is ("Cash · USD")
+        val mixed = AccountCurrencies(accounts).isMixed
         accounts.forEach { account ->
             ManuChip(
-                label = account.name,
+                label = accountLabel(account, mixed),
                 selected = selectedId == account.id,
                 onClick = { onSelect(account.id) }
             )
@@ -1502,6 +1573,8 @@ private fun EmptyMessage(
 @Composable
 private fun TransactionRow(
     txn: TransactionEntity,
+    /** The currency of the transaction's account. */
+    currency: String = DEFAULT_CURRENCY,
     accountName: String?,
     tags: List<TagEntity>,
     /** How many bill items it has (0 = a normal transaction). */
@@ -1574,7 +1647,7 @@ private fun TransactionRow(
         // The amount on the right with the time under it, so the right side is as full as the left
         Column(horizontalAlignment = Alignment.End) {
             Text(
-                text = sign + formatMoney(txn.amountPaise),
+                text = sign + formatMoney(txn.amountPaise, currency),
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.SemiBold,
                 color = if (income) IncomeColor else ExpenseColor,
@@ -1614,6 +1687,8 @@ private fun TransactionRow(
 @Composable
 private fun TransactionDetailDialog(
     txn: TransactionEntity,
+    /** The currency of the transaction's account. */
+    currency: String = DEFAULT_CURRENCY,
     accountName: String,
     tags: List<TagEntity>,
     items: List<TransactionItemEntity> = emptyList(),
@@ -1709,7 +1784,7 @@ private fun TransactionDetailDialog(
                     modifier = Modifier.padding(top = 4.dp)
                 )
                 Text(
-                    text = sign + formatMoney(txn.amountPaise),
+                    text = sign + formatMoney(txn.amountPaise, currency),
                     style = MaterialTheme.typography.headlineMedium,
                     fontWeight = FontWeight.Bold,
                     color = typeColor,
@@ -1755,7 +1830,7 @@ private fun TransactionDetailDialog(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(top = 16.dp, bottom = 2.dp)
                     )
-                    ItemsList(items)
+                    ItemsList(items, currency = currency)
                 }
 
                 // Description in its own box, shown in full
