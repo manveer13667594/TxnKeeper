@@ -161,7 +161,7 @@ private fun ImportResultContent(done: ImportProgress.Done, onDone: () -> Unit) {
                         style = MaterialTheme.typography.labelLarge,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                    result.addedSample.take(POPUP_ROWS).forEach { PreviewRow(it) }
+                    result.addedSample.take(POPUP_ROWS).forEach { PreviewRow(it, result.addedCurrencies[it.accountId] ?: DEFAULT_CURRENCY) }
                     val more = result.imported - POPUP_ROWS.coerceAtMost(result.addedSample.size)
                     if (more > 0) Text(
                         "…and $more more",
@@ -260,7 +260,7 @@ fun LastImportCard(
                     style = MaterialTheme.typography.labelLarge,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
-                added.take(CARD_ROWS).forEach { PreviewRow(it) }
+                added.take(CARD_ROWS).forEach { PreviewRow(it, done.result?.addedCurrencies?.get(it.accountId) ?: DEFAULT_CURRENCY) }
             }
             if (addedTable != null) {
                 ManuButton(modifier = Modifier.fillMaxWidth(), onClick = { viewingAdded = true }) {

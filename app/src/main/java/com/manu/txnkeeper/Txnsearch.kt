@@ -41,7 +41,9 @@ data class TxnQuery(
     /** Only transactions that have ANY of these tags (empty = no tag filter). */
     val tagIds: Set<Long> = emptySet(),
     val hasImage: Boolean = false,
-    val hasItems: Boolean = false
+    val hasItems: Boolean = false,
+    /** Only transactions of accounts that use this currency (null = every currency). Used for totals, so currencies are never added together. */
+    val currency: String? = null
 )
 
 object TxnSql {
@@ -60,6 +62,7 @@ object TxnSql {
         q.dateFrom?.let { parts += "dateTime >= ?"; args.add(it) }
         q.dateTo?.let { parts += "dateTime <= ?"; args.add(it) }
         q.accountId?.let { parts += "accountId = ?"; args.add(it) }
+        q.currency?.let { parts += "accountId IN (SELECT id FROM accounts WHERE currency = ?)"; args.add(it) }
         if (q.tagIds.isNotEmpty()) {
             parts += "id IN (SELECT transactionId FROM transaction_tags WHERE tagId IN (${q.tagIds.joinToString(",") { "?" }}))"
             args.addAll(q.tagIds)

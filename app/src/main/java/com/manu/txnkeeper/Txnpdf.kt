@@ -89,8 +89,8 @@ object TxnPdf {
         val bitmapPaint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
         var imagesDrawn = 0
 
-        val income = rows.filter { it.type == "INCOME" }.sumOf { it.amountPaise }
-        val expense = rows.filter { it.type == "EXPENSE" }.sumOf { it.amountPaise }
+        // One summary line per currency: amounts of different currencies are never added together
+        val summaryLines = exportSummaryLines(rows)
 
         val doc = PdfDocument()
         var page: PdfDocument.Page? = null
@@ -147,11 +147,10 @@ object TxnPdf {
                 canvas!!.drawText(fit(scopeLabel, metaPaint, RIGHT_EDGE - MARGIN), MARGIN, y + 9f, metaPaint)
             }
             y += 24f
-            canvas!!.drawText(
-                "Income ${formatMoney(income)}     Expense ${formatMoney(expense)}     Net ${formatBalance(income - expense)}",
-                MARGIN, y + 11f, summaryPaint
-            )
-            y += 30f
+            summaryLines.forEachIndexed { i, line ->
+                canvas!!.drawText(line, MARGIN, y + 11f + i * 15f, summaryPaint)
+            }
+            y += 30f + (summaryLines.size - 1) * 15f
             drawTableHeader()
 
             if (rows.isEmpty()) {
@@ -170,7 +169,7 @@ object TxnPdf {
                 c.drawText(fit(r.accountName, mutedCell, 75f), X_ACCOUNT, base, mutedCell)
                 c.drawText(fit(r.paymentMethod, mutedCell, 80f), X_METHOD, base, mutedCell)
                 c.drawText(
-                    formatSignedMoney(if (isIncome) r.amountPaise else -r.amountPaise),
+                    formatSignedMoney(if (isIncome) r.amountPaise else -r.amountPaise, Currencies.clean(r.currency)),
                     RIGHT_EDGE, base, if (isIncome) incomeRight else expenseRight
                 )
                 c.drawLine(MARGIN, y + ROW_H, RIGHT_EDGE, y + ROW_H, rulePaint)
@@ -187,7 +186,7 @@ object TxnPdf {
                         val c = canvas!!
                         val signed = if (r.type == "INCOME") r.amountPaise else -r.amountPaise
                         val caption = "${formatDateLong(r.dateTime)}, ${formatTime(r.dateTime)}  ·  " +
-                                "${r.title}  ·  ${formatSignedMoney(signed)}"
+                                "${r.title}  ·  ${formatSignedMoney(signed, Currencies.clean(r.currency))}"
                         c.drawText(fit(caption, captionPaint, RIGHT_EDGE - MARGIN), MARGIN, y + 12f, captionPaint)
                         y += 26f
                         val availW = RIGHT_EDGE - MARGIN

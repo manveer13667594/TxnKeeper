@@ -47,6 +47,8 @@ data class ImportResult(
     val fileError: String? = null,
     /** The newest of the transactions just added (up to ADDED_LIST_LIMIT), to show what came in. */
     val addedSample: List<TransactionEntity> = emptyList(),
+    /** The currency of each account in [addedSample] (account id to code), to show the amounts right. */
+    val addedCurrencies: Map<Long, String> = emptyMap(),
     /** Dates of the oldest and newest transaction just added (null = none were). */
     val oldestAdded: Long? = null,
     val newestAdded: Long? = null,
@@ -181,7 +183,9 @@ data class ExportPreview(
     val count: Int,
     val incomePaise: Long,
     val expensePaise: Long,
-    val rows: List<TransactionEntity>
+    val rows: List<TransactionEntity>,
+    /** In / out per currency, never added together. */
+    val byCurrency: List<com.manu.txnkeeper.data.local.CurrencyTotals> = emptyList()
 )
 
 /** What an export wrote: how many transactions, and how many images went with them. */
@@ -230,10 +234,9 @@ object DataTransfer {
         withImages: Boolean = false
     ): ExportResult = withContext(Dispatchers.IO) {
         val rows = loadRows(context, database, scope, filters, withImages)
-        val accountName = filters.accountId?.let { id ->
-            database.transactionDao().getAccountsOnce().firstOrNull { it.id == id }?.name
-        }
-        val label = scopeLabel(scope, filters, accountName)
+        val accountList = database.transactionDao().getAccountsOnce()
+        val accountName = filters.accountId?.let { id -> accountList.firstOrNull { it.id == id }?.name }
+        val label = scopeLabel(scope, filters, accountName, exportCurrency(filters, accountList))
         var images = 0
         context.contentResolver.openOutputStream(uri, "wt")?.use {
             images = TxnPdf.write(
@@ -252,14 +255,13 @@ object DataTransfer {
         context: Context, database: AppDatabase, scope: ExportScope, filters: ExportFilters
     ): PdfPreview = withContext(Dispatchers.IO) {
         val rows = loadRows(context, database, scope, filters, withImages = false)
-        val accountName = filters.accountId?.let { id ->
-            database.transactionDao().getAccountsOnce().firstOrNull { it.id == id }?.name
-        }
+        val accountList = database.transactionDao().getAccountsOnce()
+        val accountName = filters.accountId?.let { id -> accountList.firstOrNull { it.id == id }?.name }
         val file = File(context.cacheDir, "pdf_preview.pdf")
         var fd: ParcelFileDescriptor? = null
         var renderer: PdfRenderer? = null
         try {
-            FileOutputStream(file).use { TxnPdf.write(rows, it, scopeLabel = scopeLabel(scope, filters, accountName)) }
+            FileOutputStream(file).use { TxnPdf.write(rows, it, scopeLabel = scopeLabel(scope, filters, accountName, exportCurrency(filters, accountList))) }
             fd = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
             renderer = PdfRenderer(fd)
             val aspect = renderer.openPage(0).use { it.height.toFloat() / it.width }
@@ -376,14 +378,35 @@ object DataTransfer {
         val rows = dao.rawTransactions(
             SimpleSQLiteQuery("$base LIMIT ?", (where.args + rowLimit).toTypedArray())
         ).first()
-        ExportPreview(totals.count, totals.incomePaise, totals.expensePaise, rows)
+        val byCurrency = dao.rawCurrencyTotals(
+            SimpleSQLiteQuery(
+                "SELECT a.currency AS currency, " +
+                        "COALESCE(SUM(CASE WHEN t.type = 'INCOME' THEN t.amountPaise END), 0) AS incomePaise, " +
+                        "COALESCE(SUM(CASE WHEN t.type = 'EXPENSE' THEN t.amountPaise END), 0) AS expensePaise " +
+                        "FROM ($inner) t JOIN accounts a ON a.id = t.accountId GROUP BY a.currency ORDER BY a.currency",
+                innerArgs.toTypedArray()
+            )
+        ).first()
+        ExportPreview(totals.count, totals.incomePaise, totals.expensePaise, rows, byCurrency)
     }
+
+    /**
+     * The currency an export's amount filters are written in: the chosen account's, or the one every
+     * account shares, or the default when accounts differ (the Min / Max boxes have no currency of their own then).
+     */
+    fun exportCurrency(filters: ExportFilters, accounts: List<AccountEntity>): String =
+        filters.accountId?.let { id -> accounts.firstOrNull { it.id == id }?.currency }
+            ?.let { Currencies.clean(it) }
+            ?: accounts.map { Currencies.clean(it.currency) }.distinct().singleOrNull()
+            ?: DEFAULT_CURRENCY
 
     /** Text shown under the PDF title, or null when everything is exported. */
     fun scopeLabel(
         scope: ExportScope,
         filters: ExportFilters = ExportFilters(),
-        accountName: String? = null
+        accountName: String? = null,
+        /** The currency the Min / Max amount filters are written in. */
+        currency: String = DEFAULT_CURRENCY
     ): String? {
         val parts = mutableListOf<String>()
         when (scope) {
@@ -400,9 +423,9 @@ object DataTransfer {
         val min = filters.minAmountPaise
         val max = filters.maxAmountPaise
         when {
-            min != null && max != null -> parts += "Amount ${formatMoney(min)} to ${formatMoney(max)}"
-            min != null -> parts += "Amount at least ${formatMoney(min)}"
-            max != null -> parts += "Amount at most ${formatMoney(max)}"
+            min != null && max != null -> parts += "Amount ${formatMoney(min, currency)} to ${formatMoney(max, currency)}"
+            min != null -> parts += "Amount at least ${formatMoney(min, currency)}"
+            max != null -> parts += "Amount at most ${formatMoney(max, currency)}"
         }
         if (filters.tagIds.isNotEmpty()) parts += "Tags: ${filters.tagIds.size}"
         if (filters.withImage) parts += "With receipt image"
@@ -414,7 +437,9 @@ object DataTransfer {
         context: Context, database: AppDatabase, scope: ExportScope, filters: ExportFilters, withImages: Boolean
     ): List<TxnRow> {
         val dao = database.transactionDao()
-        val accountNames = dao.getAccountsOnce().associate { it.id to it.name }
+        val accountList = dao.getAccountsOnce()
+        val accountNames = accountList.associate { it.id to it.name }
+        val accountCurrencies = accountList.associate { it.id to Currencies.clean(it.currency) }
 
         // Same WHERE builder as the list screen; "Latest N" is the first N of the filtered, newest-first rows
         val where = TxnSql.where(exportQuery(scope, filters))
@@ -438,6 +463,7 @@ object DataTransfer {
                 accountName = accountNames[it.accountId].orEmpty(),
                 description = it.description,
                 tags = tagNames[it.id].orEmpty(),
+                currency = accountCurrencies[it.accountId] ?: DEFAULT_CURRENCY,
                 // Only an image that is really on the phone is named, so a file never points at nothing
                 imageFile = if (withImages) it.imageFile?.takeIf { name -> ReceiptStore.exists(context, name) } else null
             )
@@ -534,8 +560,14 @@ object DataTransfer {
             val accountIds = HashMap<String, Long>()
             val accounts = dao.getAccountsOnce()
             accounts.forEach { accountIds.putIfAbsent(it.name.trim().lowercase(), it.id) }
-            val defaultAccountId = accounts.minByOrNull { it.id }?.id
+            val defaultAccount = accounts.minByOrNull { it.id }
+            val defaultAccountId = defaultAccount?.id
                 ?: dao.insertAccount(AccountEntity(name = DEFAULT_ACCOUNT_NAME))
+            val defaultAccountName = defaultAccount?.name ?: DEFAULT_ACCOUNT_NAME
+            val defaultAccountCurrency = Currencies.clean(defaultAccount?.currency)
+            // The currency of each account by lower-case name: a row in another currency never goes into it
+            val accountCurrencyByName = HashMap<String, String>()
+            accounts.forEach { accountCurrencyByName.putIfAbsent(it.name.trim().lowercase(), Currencies.clean(it.currency)) }
             val created = mutableListOf<String>()
 
             // The transactions the app already has, per key (a key can have several identical ones)
@@ -570,12 +602,18 @@ object DataTransfer {
             var missing = 0
             for (row in parsed.rows) {
                 val name = row.accountName.trim()
-                val accountId = if (name.isEmpty()) {
+                val accountId = if (name.isEmpty() && (row.currency == null || row.currency == defaultAccountCurrency)) {
                     defaultAccountId
                 } else {
-                    accountIds.getOrPut(name.lowercase()) {
-                        created += name
-                        dao.insertAccount(AccountEntity(name = name))
+                    // A row whose currency differs from its account's goes to "Name (USD)", never relabelled
+                    val target = ImportAccounts.targetName(name.ifEmpty { defaultAccountName }, row.currency) {
+                        accountCurrencyByName[it]
+                    }
+                    accountIds.getOrPut(target.lowercase()) {
+                        created += target
+                        val newCurrency = row.currency ?: DEFAULT_CURRENCY
+                        accountCurrencyByName[target.lowercase()] = newCurrency
+                        dao.insertAccount(AccountEntity(name = target, currency = newCurrency))
                     }
                 }
 
@@ -636,17 +674,20 @@ object DataTransfer {
             }
 
             // The table of what was added: all of it, with the same columns as an export
-            val accountNames = dao.getAccountsOnce().associate { it.id to it.name }
+            val accountNow = dao.getAccountsOnce()
+            val accountNames = accountNow.associate { it.id to it.name }
+            val accountCurrencies = accountNow.associate { it.id to Currencies.clean(it.currency) }
             val addedTable = if (toInsert.isEmpty()) null else {
                 val date = java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", java.util.Locale.US)
                 CsvTable.of(
-                    listOf(listOf("Date", "Title", "Amount", "Type", "Payment Method", "Account", "Description", "Tags")) +
+                    listOf(listOf("Date", "Title", "Amount", "Type", "Payment Method", "Account", "Description", "Tags", "Currency")) +
                             toInsert.indices.sortedByDescending { toInsert[it].dateTime }.map { i ->
                                 val t = toInsert[i]
                                 listOf(
                                     date.format(java.util.Date(t.dateTime)), t.title, formatAmountPaise(t.amountPaise),
                                     t.type, t.paymentMethod, accountNames[t.accountId].orEmpty(), t.description,
-                                    tagsToInsert[i].joinToString("; ")
+                                    tagsToInsert[i].joinToString("; "),
+                                    accountCurrencies[t.accountId] ?: DEFAULT_CURRENCY
                                 )
                             }
                 )
@@ -661,6 +702,9 @@ object DataTransfer {
                     imagesAdded = used.size,
                     imagesMissing = missing,
                     addedSample = toInsert.sortedByDescending { it.dateTime }.take(ADDED_LIST_LIMIT),
+                    addedCurrencies = accountIds.entries.associate { (name, id) ->
+                        id to (accountCurrencyByName[name] ?: DEFAULT_CURRENCY)
+                    },
                     oldestAdded = toInsert.minOfOrNull { it.dateTime },
                     newestAdded = toInsert.maxOfOrNull { it.dateTime },
                     addedTable = addedTable

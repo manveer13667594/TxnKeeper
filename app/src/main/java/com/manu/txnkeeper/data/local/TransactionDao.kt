@@ -17,6 +17,13 @@ data class TransactionTotals(
     val count: Int
 )
 
+/** Income and expense of one currency (accounts have one currency each, so sums are never mixed). */
+data class CurrencyTotals(
+    val currency: String,
+    val incomePaise: Long,
+    val expensePaise: Long
+)
+
 /** The net change (income minus expense, in paise) of one time slice; slice 0 is the oldest. */
 data class SparkBucket(
     val bucket: Int,
@@ -30,7 +37,8 @@ data class AccountSummary(
     val type: String,
     val openingBalancePaise: Long,
     val balancePaise: Long,
-    val txnCount: Int
+    val txnCount: Int,
+    val currency: String = "INR"
 )
 
 /** One day (see ProfileStats.dayNumber) and the number of transactions dated on it. */
@@ -84,6 +92,10 @@ interface TransactionDao {
     @RawQuery(observedEntities = [TransactionEntity::class, AccountEntity::class])
     fun rawTotals(query: SupportSQLiteQuery): Flow<TransactionTotals>
 
+    /** The same sums, one row per currency. */
+    @RawQuery(observedEntities = [TransactionEntity::class, AccountEntity::class])
+    fun rawCurrencyTotals(query: SupportSQLiteQuery): Flow<List<CurrencyTotals>>
+
     /** Net change per time slice for the home card's trend line (see observeSparkBuckets). */
     @RawQuery(observedEntities = [TransactionEntity::class, AccountEntity::class])
     fun rawSparkBuckets(query: SupportSQLiteQuery): Flow<List<SparkBucket>>
@@ -132,6 +144,10 @@ interface TransactionDao {
 
     @Query("UPDATE transactions SET accountId = :accountId WHERE id IN (:ids)")
     suspend fun moveByIds(ids: List<Int>, accountId: Long)
+
+    /** The currencies of the accounts these transactions are in (checked before a move: amounts are never relabelled). */
+    @Query("SELECT DISTINCT a.currency FROM transactions t JOIN accounts a ON a.id = t.accountId WHERE t.id IN (:ids)")
+    suspend fun currenciesOfIds(ids: List<Int>): List<String>
 
     @Query("UPDATE transactions SET paymentMethod = :method WHERE id IN (:ids)")
     suspend fun setPaymentByIds(ids: List<Int>, method: String)
@@ -205,6 +221,7 @@ interface TransactionDao {
     @Query(
         """
         SELECT a.id AS id, a.name AS name, a.type AS type, a.openingBalancePaise AS openingBalancePaise,
+               a.currency AS currency,
                a.openingBalancePaise + COALESCE(SUM(CASE WHEN t.type = 'INCOME' THEN t.amountPaise
                                                     WHEN t.type = 'EXPENSE' THEN -t.amountPaise END), 0) AS balancePaise,
                COUNT(t.id) AS txnCount

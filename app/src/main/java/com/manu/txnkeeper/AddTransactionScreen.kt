@@ -9,6 +9,7 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -453,6 +454,10 @@ fun AddTransactionScreen(
     var itemsError by remember { mutableStateOf<String?>(null) }
     var payMenuOpen by remember { mutableStateOf(false) }
     var accountMenuOpen by remember { mutableStateOf(false) }
+    var currencyPickerOpen by remember { mutableStateOf(false) }
+    // A currency picked from the amount that no account uses yet: the new-account card opens with it
+    var newAccountCurrency by remember { mutableStateOf<String?>(null) }
+    val accountMoney = remember(accounts) { AccountCurrencies(accounts) }
     var datePickerOpen by remember { mutableStateOf(false) }
     var timePickerOpen by remember { mutableStateOf(false) }
     var addAccountOpen by remember { mutableStateOf(false) }
@@ -461,6 +466,8 @@ fun AddTransactionScreen(
     // The account that will be used: the chosen one, or the first if none is chosen (or it was deleted).
     // The list is ordered oldest first, so the first one is the main account.
     val account = accounts.firstOrNull { it.id == form.accountId } ?: accounts.firstOrNull()
+    // The money here is in the chosen account's currency (the sign before the amount, the "too large" text)
+    val currency = Currencies.clean(account?.currency)
 
     // Focus the title field and show the keyboard when the screen opens for a blank entry.
     // Not when it opens already filled from speech or a receipt scan (the note above the form is
@@ -506,7 +513,7 @@ fun AddTransactionScreen(
                 form.notice = "Couldn't find transaction details in this image."
             } else {
                 form.scanned = outcome.parsed
-                form.fill(outcome.parsed, "Data detected: ${ocrDetectedLine(outcome.parsed)}. Check the form, then save.")
+                form.fill(outcome.parsed, "Data detected: ${ocrDetectedLine(outcome.parsed, currency)}. Check the form, then save.")
                 form.titleSuggestions = outcome.suggestions
             }
         }
@@ -727,7 +734,7 @@ fun AddTransactionScreen(
 
                             if (!form.inBatch && form.items.isNotEmpty()) {
                                 // A bill: the lines decide the amount
-                                ItemsEditor(items = form.items, onChange = { form.items = it; itemsError = null })
+                                ItemsEditor(items = form.items, onChange = { form.items = it; itemsError = null }, currency = currency)
                                 itemsError?.let {
                                     Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
                                 }
@@ -746,7 +753,22 @@ fun AddTransactionScreen(
                                             .focusProperties { next = descriptionFocus },
                                         placeholder = { Text("Amount", maxLines = 1, softWrap = false) },
                                         leadingContent = {
-                                            Text("₹", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                                            // Symbol with its code below (a "$" alone could be USD, CAD or AUD); tap to change currency
+                                            Column(
+                                                horizontalAlignment = Alignment.CenterHorizontally,
+                                                modifier = Modifier.clickable {
+                                                    focusManager.clearFocus()
+                                                    currencyPickerOpen = true
+                                                }
+                                            ) {
+                                                Text(currencySymbol(currency).trim(), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                                                Text(
+                                                    currency,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    maxLines = 1
+                                                )
+                                            }
                                         },
                                         // The description is optional, so the amount ends with Done (keyboard closes)
                                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Done)
@@ -818,7 +840,7 @@ fun AddTransactionScreen(
                                 // Account: always shown, so a new one can be added from here
                                 PickChip(
                                     icon = AppIcons.Wallet,
-                                    text = account?.name ?: "",
+                                    text = account?.let { accountLabel(it, accountMoney.isMixed) } ?: "",
                                     modifier = Modifier.weight(1f),
                                     onClick = {
                                         focusManager.clearFocus()
@@ -896,7 +918,7 @@ fun AddTransactionScreen(
                                         val v = parsePaise(form.amount.replace(",", "").trim())
                                         titleError = if (form.title.isBlank()) "Entry $badNumber: enter a title." else null
                                         amountError = when {
-                                            isAmountTooLarge(form.amount) -> "Entry $badNumber: $AMOUNT_TOO_LARGE"
+                                            isAmountTooLarge(form.amount) -> "Entry $badNumber: ${amountTooLargeMessage(currency)}"
                                             v == null || v <= 0 -> "Entry $badNumber: enter a valid amount."
                                             else -> null
                                         }
@@ -921,7 +943,7 @@ fun AddTransactionScreen(
                                 }
                                 // Checked first: a line that is too large must not be dropped quietly
                                 if (!form.inBatch && form.items.billTooLarge()) {
-                                    itemsError = AMOUNT_TOO_LARGE
+                                    itemsError = amountTooLargeMessage(currency)
                                     focusManager.clearFocus()
                                     return
                                 }
@@ -936,7 +958,7 @@ fun AddTransactionScreen(
                                 if (form.title.isBlank() || value == null || value <= 0) {
                                     titleError = if (form.title.isBlank()) "Enter a title." else null
                                     amountError = when {
-                                        !billed && isAmountTooLarge(form.amount) -> AMOUNT_TOO_LARGE
+                                        !billed && isAmountTooLarge(form.amount) -> amountTooLargeMessage(currency)
                                         value == null || value <= 0 -> "Enter a valid amount."
                                         else -> null
                                     }
@@ -1059,7 +1081,7 @@ fun AddTransactionScreen(
         PickerListDialog(
             title = "Account",
             options = accounts.map { acc ->
-                PickerOption(acc.name, selected = acc.id == account?.id, onClick = { form.accountId = acc.id })
+                PickerOption(accountLabel(acc, accountMoney.isMixed), selected = acc.id == account?.id, onClick = { form.accountId = acc.id })
             } + PickerOption("+ New account", accent = true, onClick = { addAccountOpen = true }),
             onDismiss = { accountMenuOpen = false }
         )
@@ -1074,16 +1096,36 @@ fun AddTransactionScreen(
         )
     }
 
+    // Tapping the currency by the amount: the accounts' currencies come first, then the rest
+    if (currencyPickerOpen) {
+        CurrencyPickerDialog(
+            selected = currency,
+            onPick = { code ->
+                val match = accounts.firstOrNull { Currencies.clean(it.currency) == code }
+                if (match != null) {
+                    form.accountId = match.id
+                } else {
+                    // The money of an account is in the account's currency, so a new currency needs an account
+                    newAccountCurrency = code
+                    addAccountOpen = true
+                }
+            },
+            onDismiss = { currencyPickerOpen = false }
+        )
+    }
+
     // "+ New account": name and optional opening balance; the new account is selected right away
     if (addAccountOpen) {
         AccountDialog(
             initial = null,
+            startCurrency = newAccountCurrency,
             takenNames = accounts.map { it.name.trim().lowercase() }.toSet(),
             onSave = { newAccount ->
                 onAddAccount(newAccount) { id -> form.accountId = id }
                 addAccountOpen = false
+                newAccountCurrency = null
             },
-            onDismiss = { addAccountOpen = false }
+            onDismiss = { addAccountOpen = false; newAccountCurrency = null }
         )
     }
 
@@ -1135,3 +1177,6 @@ fun AddTransactionScreen(
         onTimeSelected = { hour, minute -> form.dateTime = withClockTime(form.dateTime, hour, minute) }
     )
 }
+/** An account's name for a chip or list; with its currency code once the accounts use more than one currency. */
+internal fun accountLabel(account: AccountSummary, mixed: Boolean): String =
+    if (mixed) "${account.name} · ${Currencies.clean(account.currency)}" else account.name

@@ -132,6 +132,9 @@ object SpokenTransactionParser {
         val cleaned = raw
             .replace(noiseTags, " ")
             .replace("₹", " rs ")
+            .replace("$", " dollars ")
+            .replace("€", " euros ")
+            .replace("£", " pounds ")
             .replace(Regex("""(?<=\d),(?=\d{3})"""), "")   // 2,300 -> 2300
             .replace('-', ' ')
             .replace("/ ", " ")
@@ -417,7 +420,7 @@ object SpokenTransactionParser {
 
     // ------------------------------------------------------------- amount
 
-    private val currencyWords = setOf("rupees", "rupee", "rs", "inr", "rupaye")
+    private val currencyWords = setOf("rupees", "rupee", "rs", "inr", "rupaye", "dollars", "dollar", "usd", "euros", "euro", "eur", "pounds", "pound", "gbp")
     private val timeUnits = setOf(
         "day", "days", "hour", "hours", "minute", "minutes", "week", "weeks",
         "month", "months", "year", "years", "am", "pm", "percent", "min", "mins", "sec", "seconds"

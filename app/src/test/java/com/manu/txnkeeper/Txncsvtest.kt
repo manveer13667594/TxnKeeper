@@ -20,8 +20,9 @@ class TxnCsvTest {
         amountPaise: Long = 2000L,
         type: String = "EXPENSE",
         description: String = "",
-        account: String = "Main account"
-    ) = TxnRow(millis("2026-11-02 12:15:00"), title, amountPaise, type, "UPI", account, description)
+        account: String = "Main account",
+        currency: String? = "INR"
+    ) = TxnRow(millis("2026-11-02 12:15:00"), title, amountPaise, type, "UPI", account, description, currency = currency)
 
     @Test fun roundTrip_keepsEveryField_includingCommasQuotesAndNewlines() {
         val rows = listOf(
@@ -109,5 +110,36 @@ class TxnCsvTest {
     @Test fun image_aFileWithoutTheColumnHasNoImages() {
         val back = TxnCsv.read(TxnCsv.write(listOf(row().copy(imageFile = "r_x.jpg"))))
         assertNull(back.rows.single().imageFile)
+    }
+
+    // ---------------------------------------------------------------- currency
+
+    @Test fun currency_roundTripsPerRow() {
+        val rows = listOf(row(currency = "INR"), row(title = "Coffee", amountPaise = 450L, currency = "USD"), row(title = "Ramen", amountPaise = 90000L, currency = "JPY"))
+        val back = TxnCsv.read(TxnCsv.write(rows))
+        assertTrue(back.errors.isEmpty())
+        assertEquals(listOf("INR", "USD", "JPY"), back.rows.map { it.currency })
+    }
+
+    @Test fun currency_oldFileWithoutTheColumnHasNoCurrency() {
+        val r = TxnCsv.read("Date,Title,Amount,Type\n2026-11-02,Chai,20,EXPENSE\n").rows.single()
+        assertNull(r.currency)
+        assertEquals(2000L, r.amountPaise)
+    }
+
+    @Test fun currency_columnWinsAndUnsupportedCodeIsARowError() {
+        val ok = TxnCsv.read("Date,Title,Amount,Type,Currency\n2026-11-02,Coffee,4.50,EXPENSE,usd\n").rows.single()
+        assertEquals("USD", ok.currency)
+        assertEquals(450L, ok.amountPaise)
+        val bad = TxnCsv.read("Date,Title,Amount,Type,Currency\n2026-11-02,Coffee,4.50,EXPENSE,ZZZ\n")
+        assertTrue(bad.rows.isEmpty())
+        assertEquals(1, bad.errors.size)
+    }
+
+    @Test fun amount_withSymbolOrCodeNamesItsCurrency() {
+        assertEquals(1250L to "USD", TxnCsv.parseAmountWithCurrency("USD 12.50"))
+        assertEquals(1200L to "EUR", TxnCsv.parseAmountWithCurrency("12 EUR"))
+        assertEquals(30000L to "INR", TxnCsv.parseAmountWithCurrency("Rs. 300"))
+        assertEquals(1200L to null, TxnCsv.parseAmountWithCurrency("$12"))   // "$" alone is ambiguous
     }
 }

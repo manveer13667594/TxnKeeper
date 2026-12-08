@@ -56,7 +56,7 @@ object TransactionParser {
     // ---------------------------------------------------------------- amount
 
     private val currencyAmount = Regex(
-        """(?:₹|rs\.?|inr|rupees?)\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)""",
+        """(?:[$€£]|₹|rs\.?|inr|rupees?|usd|eur|gbp|cad|aud|aed|dollars?|euros?)\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)""",
         RegexOption.IGNORE_CASE
     )
 
@@ -72,10 +72,10 @@ object TransactionParser {
     )
 
     // A line that ends with "Avl Bal Rs": the number on the next line is the balance
-    private val balanceTail = Regex("""(?:balance|bal|avl|available|limit)\W*(?:rs|inr|₹)?\W*$""")
+    private val balanceTail = Regex("""(?:balance|bal|avl|available|limit)\W*(?:rs|inr|₹|usd|eur|gbp|[$€£])?\W*$""")
 
     // A line that ends with "Rs" / "INR": the number is on the next line
-    private val currencyTail = Regex("""(?:₹|\brs\.?|\binr|\brupees?)\s*$""")
+    private val currencyTail = Regex("""(?:[$€£]|₹|\brs\.?|\binr|\brupees?|\busd|\beur|\bgbp|\bdollars?|\beuros?)\s*$""")
 
     // Words that mark the final payable figure on bills ("Net Amount 2622.00")
     private val strongAmountWords = listOf(

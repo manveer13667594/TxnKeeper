@@ -17,6 +17,7 @@ import android.view.MotionEvent
 import android.view.View
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -53,9 +54,11 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -198,14 +201,25 @@ fun StatsScreen(
     var filterSheetOpen by remember { mutableStateOf(false) }
     val search = request.search
 
-    val query = remember(filters, search, accountId) { filters.toQuery(search, accountId) }
+    // Money of different currencies is never added together: with "All" and several currencies in use,
+    // every number and chart on this page covers ONE currency, and the switch below changes it.
+    val money = remember(accounts) { AccountCurrencies(accounts) }
+    var pickedCurrency by rememberSaveable { mutableStateOf<String?>(null) }
+    val currency = money.scope(accountId, pickedCurrency)
+    val scoped = accountId == null && money.isMixed
+
+    val query = remember(filters, search, accountId, currency, scoped) {
+        val base = filters.toQuery(search, accountId)
+        if (scoped) base.copy(currency = currency) else base
+    }
     val txns by remember(query) { dao.observeAllForChart(query) }
         .collectAsState(initial = null)
 
     // With no filters the line starts at the real opening balance; with filters it is a running net from 0
     val anchored = filters.activeCount == 0 && search.isEmpty()
     val startPaise = if (anchored) {
-        accounts.filter { accountId == null || it.id == accountId }.sumOf { it.openingBalancePaise }
+        accounts.filter { (accountId == null || it.id == accountId) && money.of(it.id) == currency }
+            .sumOf { it.openingBalancePaise }
     } else 0L
     val title = accounts.firstOrNull { it.id == accountId }?.name ?: "All"
 
@@ -266,6 +280,7 @@ fun StatsScreen(
     } ?: "All time"
     val insights = remember(windowSeries) { windowSeries?.let { computeInsights(it) } }
 
+    CompositionLocalProvider(LocalMoneyCurrency provides currency) {
     ManuScaffold(
         // The home screen sits underneath this page. Without a touch handler here, a tap on any empty
         // part of this page (the top bar, between cards) falls through to the home icons below it.
@@ -312,6 +327,18 @@ fun StatsScreen(
                     .fillMaxWidth()
                     .height(240.dp))
             } else {
+                if (scoped) {
+                    // Several currencies in use: say which one this page shows, and let the user switch
+                    Text(
+                        text = "Showing $currency accounts only · tap to switch to ${money.next(currency)}",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier
+                            .clickable { pickedCurrency = money.next(currency) }
+                            .padding(vertical = 8.dp)
+                    )
+                }
                 SummaryCard(s, windowSeries ?: s, previous, windowLabel, anchored, title, selected)
 
                 if (s.isEmpty) {
@@ -449,6 +476,7 @@ fun StatsScreen(
             }
         }
     }
+    }   // CompositionLocalProvider (the currency of this page)
 
     if (filterSheetOpen) {
         FilterSheet(
@@ -472,6 +500,7 @@ private fun SummaryCard(
     title: String,
     selected: ChartPoint?
 ) {
+    val currency = LocalMoneyCurrency.current
     // Touching a point on the chart shows the balance right after that transaction
     val value = selected?.balancePaise ?: if (anchored) series.endPaise else series.netPaise
     val label = when {
@@ -507,7 +536,7 @@ private fun SummaryCard(
             // Balance on the left, what the window added or took on the right: one line instead of two
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    text = if (anchored) formatBalance(value) else formatSignedMoney(value),
+                    text = if (anchored) formatBalance(value, currency) else formatSignedMoney(value, currency),
                     style = MaterialTheme.typography.headlineSmall,
                     fontWeight = FontWeight.Bold,
                     color = if (value < 0) ExpenseColor else scheme.onSurface,
@@ -516,7 +545,7 @@ private fun SummaryCard(
                 )
                 if (selected == null) {
                     Text(
-                        text = "${formatSignedMoney(window.netPaise)} · $windowLabel",
+                        text = "${formatSignedMoney(window.netPaise, currency)} · $windowLabel",
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.SemiBold,
                         color = if (window.netPaise >= 0) IncomeColor else ExpenseColor,
@@ -530,8 +559,8 @@ private fun SummaryCard(
                     .padding(top = 8.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                SummaryPill("Income", formatMoney(window.incomePaise), IncomeColor, Icons.Default.ArrowDownward, change(window.incomePaise, previous?.first, upIsGood = true), Modifier.weight(1f))
-                SummaryPill("Expense", formatMoney(window.expensePaise), ExpenseColor, Icons.Default.ArrowUpward, change(window.expensePaise, previous?.second, upIsGood = false), Modifier.weight(1f))
+                SummaryPill("Income", formatMoney(window.incomePaise, currency), IncomeColor, Icons.Default.ArrowDownward, change(window.incomePaise, previous?.first, upIsGood = true), Modifier.weight(1f))
+                SummaryPill("Expense", formatMoney(window.expensePaise, currency), ExpenseColor, Icons.Default.ArrowUpward, change(window.expensePaise, previous?.second, upIsGood = false), Modifier.weight(1f))
             }
         }
     }
@@ -617,9 +646,10 @@ internal class InsightTileData(
 /** Small facts about the plotted transactions, two tiles to a row, so none of them is hidden off screen. */
 @Composable
 private fun InsightsGrid(i: ChartInsights, anchored: Boolean, windowLabel: String, modifier: Modifier = Modifier) {
-    val money: (Long) -> String = { if (anchored) formatBalance(it) else formatSignedMoney(it) }
+    val currency = LocalMoneyCurrency.current
+    val money: (Long) -> String = { if (anchored) formatBalance(it, currency) else formatSignedMoney(it, currency) }
     val tiles = buildList {
-        add(InsightTileData("Avg spend / day", formatMoney(i.avgDailyExpensePaise), "${i.txnCount} transactions", ExpenseColor, Icons.Default.DateRange))
+        add(InsightTileData("Avg spend / day", formatMoney(i.avgDailyExpensePaise, currency), "${i.txnCount} transactions", ExpenseColor, Icons.Default.DateRange))
         i.savingsRatePercent?.let {
             add(
                 InsightTileData(
@@ -631,10 +661,10 @@ private fun InsightsGrid(i: ChartInsights, anchored: Boolean, windowLabel: Strin
             )
         }
         i.biggestExpense?.let {
-            add(InsightTileData("Biggest expense", formatMoney(it.txn.amountPaise), it.txn.title.ifBlank { formatDateLong(it.txn.dateTime) }, ExpenseColor, Icons.Default.ArrowUpward))
+            add(InsightTileData("Biggest expense", formatMoney(it.txn.amountPaise, currency), it.txn.title.ifBlank { formatDateLong(it.txn.dateTime) }, ExpenseColor, Icons.Default.ArrowUpward))
         }
         i.biggestIncome?.let {
-            add(InsightTileData("Biggest income", formatMoney(it.txn.amountPaise), it.txn.title.ifBlank { formatDateLong(it.txn.dateTime) }, IncomeColor, Icons.Default.ArrowDownward))
+            add(InsightTileData("Biggest income", formatMoney(it.txn.amountPaise, currency), it.txn.title.ifBlank { formatDateLong(it.txn.dateTime) }, IncomeColor, Icons.Default.ArrowDownward))
         }
         i.highest?.let {
             add(InsightTileData(if (anchored) "Peak balance" else "Peak net", money(it.paise), formatDateLong(it.millis), null, Icons.Default.TrendingUp))
@@ -811,13 +841,13 @@ private class TimeAxisFormatter(var series: ChartSeries?, private val chart: Lin
     }
 }
 
-internal class MoneyAxisFormatter : ValueFormatter() {
-    // Chart y values are rupees (Float); back to paise for the label
-    override fun getFormattedValue(value: Float): String = compactMoney((value * 100.0).toLong())
+internal class MoneyAxisFormatter(private val currency: String = DEFAULT_CURRENCY) : ValueFormatter() {
+    // Chart y values are whole currency units (Float); back to hundredths for the label
+    override fun getFormattedValue(value: Float): String = compactMoney((value * 100.0).toLong(), currency)
 }
 
 /** The popup shown when a point is tapped. Drawn by hand, so no layout file is needed. */
-private class PointMarker(private val chart: LineChart, density: Float) : IMarker {
+private class PointMarker(private val chart: LineChart, density: Float, private val currency: String) : IMarker {
     private val d = density
     private val boxPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val titlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = 14f * d; typeface = Typeface.DEFAULT_BOLD }
@@ -848,13 +878,13 @@ private class PointMarker(private val chart: LineChart, density: Float) : IMarke
     override fun refreshContent(e: Entry, highlight: Highlight) {
         val p = e.data as? ChartPoint ?: return
         val t = p.txn
-        val signed = if (p.isIncome) "+" + formatMoney(t.amountPaise) else "−" + formatMoney(t.amountPaise)
+        val signed = if (p.isIncome) "+" + formatMoney(t.amountPaise, currency) else "−" + formatMoney(t.amountPaise, currency)
         amountColor = if (p.isIncome) incomeColor else expenseColor
         lines = listOf(
             t.title.ifBlank { if (p.isIncome) "Income" else "Expense" },
             "$signed · ${t.paymentMethod}",
             "${formatDateLong(t.dateTime)}, ${formatTime(t.dateTime)}",
-            "Balance after: ${formatBalance(p.balancePaise)}"
+            "Balance after: ${formatBalance(p.balancePaise, currency)}"
         )
     }
 
@@ -930,6 +960,7 @@ private fun TxnChart(
     onSelected: (ChartPoint?) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val currency = LocalMoneyCurrency.current
     val context = LocalContext.current
     val density = context.resources.displayMetrics.density
     val scheme = MaterialTheme.colorScheme
@@ -944,7 +975,7 @@ private fun TxnChart(
     // The one biggest transaction gets a label on the chart
     val largest = remember(series) { series.points.maxByOrNull { it.txn.amountPaise } }
 
-    AndroidView(
+    key(currency) { AndroidView(
         modifier = modifier,
         factory = { ctx ->
             TxnLineChart(ctx).apply {
@@ -978,7 +1009,7 @@ private fun TxnChart(
                         latestOnSelected(null)
                     }
                 })
-                marker = PointMarker(this, density)
+                marker = PointMarker(this, density, currency)
 
                 axisRight.isEnabled = false
                 xAxis.position = XAxis.XAxisPosition.BOTTOM
@@ -992,7 +1023,7 @@ private fun TxnChart(
                 axisLeft.setLabelCount(5, false)
                 axisLeft.setDrawZeroLine(true)
                 axisLeft.zeroLineWidth = 1.2f
-                axisLeft.valueFormatter = MoneyAxisFormatter()
+                axisLeft.valueFormatter = MoneyAxisFormatter(currency)
                 axisLeft.setDrawAxisLine(false)
                 xAxis.setDrawAxisLine(false)
             }
@@ -1062,7 +1093,7 @@ private fun TxnChart(
                     override fun getPointLabel(entry: Entry?): String {
                         val p = entry?.data as? ChartPoint ?: return ""
                         if (p !== largest) return ""
-                        return "Largest " + (if (p.isIncome) "+" else "−") + formatMoney(p.txn.amountPaise)
+                        return "Largest " + (if (p.isIncome) "+" else "−") + formatMoney(p.txn.amountPaise, currency)
                     }
                 }
 
@@ -1092,7 +1123,7 @@ private fun TxnChart(
             chart.notifyDataSetChanged()
             chart.invalidate()
         }
-    )
+    ) }
 }
 
 /**

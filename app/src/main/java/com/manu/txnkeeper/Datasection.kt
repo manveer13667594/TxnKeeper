@@ -551,6 +551,7 @@ fun DataTransferControls(database: AppDatabase, settings: AppSettings, onViewTra
             if (activeCount > 0 || limitOn) {
                 ExportPreviewCard(
                     preview, accounts.associate { it.id to it.name },
+                    accounts.associate { it.id to Currencies.clean(it.currency) },
                     onViewTable = { viewTable() },
                     onPreviewPdf = { previewPdf() }
                 )
@@ -769,7 +770,7 @@ private fun PdfPreviewDialog(preview: PdfPreview?, onClose: () -> Unit, onExport
 private val previewDateFormat = SimpleDateFormat("d MMM yy", Locale.getDefault())
 
 @Composable
-internal fun PreviewRow(t: com.manu.txnkeeper.data.local.TransactionEntity) {
+internal fun PreviewRow(t: com.manu.txnkeeper.data.local.TransactionEntity, currency: String = DEFAULT_CURRENCY) {
     val income = t.type == "INCOME"
     Row(
         modifier = Modifier
@@ -786,7 +787,7 @@ internal fun PreviewRow(t: com.manu.txnkeeper.data.local.TransactionEntity) {
             )
         }
         Text(
-            (if (income) "+" else "-") + formatMoney(t.amountPaise),
+            (if (income) "+" else "-") + formatMoney(t.amountPaise, currency),
             style = MaterialTheme.typography.bodyMedium,
             color = if (income) com.manu.txnkeeper.ui.theme.IncomeColor else com.manu.txnkeeper.ui.theme.ExpenseColor
         )
@@ -798,6 +799,7 @@ internal fun PreviewRow(t: com.manu.txnkeeper.data.local.TransactionEntity) {
 private fun ExportPreviewCard(
     preview: ExportPreview?,
     accountNames: Map<Long, String>,
+    accountCurrencies: Map<Long, String>,
     onViewTable: () -> Unit,
     onPreviewPdf: () -> Unit
 ) {
@@ -820,9 +822,15 @@ private fun ExportPreviewCard(
             )
             else -> {
                 Text(plural(preview.count, "transaction"), style = MaterialTheme.typography.titleMedium)
-                Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                    Text("In ${formatMoney(preview.incomePaise)}", style = MaterialTheme.typography.bodySmall, color = com.manu.txnkeeper.ui.theme.IncomeColor)
-                    Text("Out ${formatMoney(preview.expensePaise)}", style = MaterialTheme.typography.bodySmall, color = com.manu.txnkeeper.ui.theme.ExpenseColor)
+                val totalsList = preview.byCurrency.ifEmpty {
+                    listOf(com.manu.txnkeeper.data.local.CurrencyTotals(DEFAULT_CURRENCY, preview.incomePaise, preview.expensePaise))
+                }
+                totalsList.forEach { c ->
+                    Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                        if (totalsList.size > 1) Text(c.currency, style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
+                        Text("In ${formatMoney(c.incomePaise, c.currency)}", style = MaterialTheme.typography.bodySmall, color = com.manu.txnkeeper.ui.theme.IncomeColor)
+                        Text("Out ${formatMoney(c.expensePaise, c.currency)}", style = MaterialTheme.typography.bodySmall, color = com.manu.txnkeeper.ui.theme.ExpenseColor)
+                    }
                 }
                 val newest = preview.rows.first().dateTime
                 val oldest = preview.rows.last().dateTime
@@ -833,14 +841,15 @@ private fun ExportPreviewCard(
                 )
                 HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
                 // The same table look as the full viewer, with the first few rows
-                val table = remember(preview, accountNames) {
+                val table = remember(preview, accountNames, accountCurrencies) {
                     val fmt = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US)
                     CsvTable.of(
-                        listOf(listOf("Date", "Title", "Amount", "Type", "Payment Method", "Account")) +
+                        listOf(listOf("Date", "Title", "Amount", "Type", "Payment Method", "Account", "Currency")) +
                                 preview.rows.take(5).map {
                                     listOf(
-                                        fmt.format(Date(it.dateTime)), it.title, formatMoney(it.amountPaise),
-                                        it.type, it.paymentMethod, accountNames[it.accountId].orEmpty()
+                                        fmt.format(Date(it.dateTime)), it.title, formatMoney(it.amountPaise, accountCurrencies[it.accountId] ?: DEFAULT_CURRENCY),
+                                        it.type, it.paymentMethod, accountNames[it.accountId].orEmpty(),
+                                        accountCurrencies[it.accountId] ?: DEFAULT_CURRENCY
                                     )
                                 }
                     )

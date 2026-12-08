@@ -73,6 +73,8 @@ fun EditTransactionDialog(
     var datePickerOpen by remember { mutableStateOf(false) }
     var timePickerOpen by remember { mutableStateOf(false) }
     var accountId by remember { mutableStateOf(original.accountId) }
+    // The amounts here are in the chosen account's currency
+    val currency = Currencies.clean(accounts.firstOrNull { it.id == accountId }?.currency)
     var accountMenuOpen by remember { mutableStateOf(false) }
     var addAccountOpen by remember { mutableStateOf(false) }
     var addPaymentOpen by remember { mutableStateOf(false) }
@@ -102,13 +104,13 @@ fun EditTransactionDialog(
             val billed = items.hasValidItems()
             val value = if (billed) items.validTotalPaise() else parsePaise(amountText)
             if (items.billTooLarge()) {
-                itemsError = AMOUNT_TOO_LARGE
+                itemsError = amountTooLargeMessage(currency)
             } else if (items.isNotEmpty() && !billed) {
                 itemsError = "Add a price to at least one item, or remove the items."
             } else if (title.isBlank() || value == null || value <= 0) {
                 titleError = if (title.isBlank()) "Enter a title." else null
                 amountError = when {
-                    !billed && isAmountTooLarge(amountText) -> AMOUNT_TOO_LARGE
+                    !billed && isAmountTooLarge(amountText) -> amountTooLargeMessage(currency)
                     value == null || value <= 0 -> "Enter a valid amount."
                     else -> null
                 }
@@ -148,7 +150,7 @@ fun EditTransactionDialog(
             )
             titleError?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
             if (items.isNotEmpty()) {
-                ItemsEditor(items = items, onChange = { items = it; itemsError = null })
+                ItemsEditor(items = items, onChange = { items = it; itemsError = null }, currency = currency)
                 itemsError?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
                 TypeToggle(type, { type = it }, Modifier.fillMaxWidth())
             } else {
@@ -161,7 +163,7 @@ fun EditTransactionDialog(
                         value = amountText,
                         onValueChange = { amountText = it; amountError = null },
                         modifier = Modifier.weight(1f),
-                        label = { Text("Amount (₹)") },
+                        label = { Text("Amount (${currencyLabel(currency)})") },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal)
                     )
                     TypeToggle(type, { type = it }, Modifier.width(150.dp))

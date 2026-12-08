@@ -76,7 +76,10 @@ fun AccountsScreen(
     var adding by remember { mutableStateOf(false) }
     var deleting by remember { mutableStateOf<AccountSummary?>(null) }
 
+    // Balances of different currencies are never added together
+    val money = remember(accounts) { AccountCurrencies(accounts) }
     val totalBalance = accounts.sumOf { it.balancePaise }
+    val totalCurrency = money.currencies.firstOrNull() ?: DEFAULT_CURRENCY
     val canDelete = accounts.size > 1
 
     // ManuScaffold insets for the status bar, navigation bar and keyboard
@@ -123,11 +126,12 @@ fun AccountsScreen(
                         maxLines = 1
                     )
                     Text(
-                        text = formatBalance(totalBalance),
+                        text = if (money.isMixed) formatBalancesByCurrency(money.balancesByCurrency())
+                        else formatBalance(totalBalance, totalCurrency),
                         style = MaterialTheme.typography.headlineSmall,
                         fontWeight = FontWeight.Bold,
-                        color = if (totalBalance < 0) ExpenseColor else MaterialTheme.colorScheme.onSurface,
-                        maxLines = 1
+                        color = if (!money.isMixed && totalBalance < 0) ExpenseColor else MaterialTheme.colorScheme.onSurface,
+                        maxLines = 2
                     )
                 }
             }
@@ -237,14 +241,15 @@ private fun AccountRow(
                 overflow = TextOverflow.Ellipsis
             )
             Text(
-                text = if (account.txnCount == 1) "1 transaction" else "${account.txnCount} transactions",
+                text = (if (account.txnCount == 1) "1 transaction" else "${account.txnCount} transactions") +
+                        " · " + Currencies.clean(account.currency),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
 
         Text(
-            text = formatBalance(account.balancePaise),
+            text = formatBalance(account.balancePaise, account.currency),
             style = MaterialTheme.typography.titleMedium,
             fontWeight = FontWeight.SemiBold,
             color = if (account.balancePaise < 0) ExpenseColor else MaterialTheme.colorScheme.onSurface,
@@ -272,7 +277,7 @@ private fun AccountRow(
 }
 
 /**
- * Add (initial = null) or edit an account: just a name and an optional opening balance.
+ * Add (initial = null) or edit an account: a name, a currency and an optional opening balance.
  * Not private: the Add and Edit transaction pages open it too, for "+ New account".
  */
 @Composable
@@ -280,12 +285,16 @@ internal fun AccountDialog(
     initial: AccountSummary?,
     takenNames: Set<String>,
     onSave: (AccountEntity) -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    /** The currency a new account starts with (null: the phone's own). */
+    startCurrency: String? = null
 ) {
     var name by remember { mutableStateOf(initial?.name ?: "") }
     var openingText by remember {
         mutableStateOf(initial?.openingBalancePaise?.takeIf { it != 0L }?.let { formatAmountPaise(it) } ?: "")
     }
+    var currency by remember { mutableStateOf(Currencies.clean(initial?.currency ?: startCurrency ?: Currencies.forPhone())) }
+    var pickingCurrency by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
 
     ManuDialog(
@@ -305,7 +314,8 @@ internal fun AccountDialog(
                         name = clean,
                         // The type is no longer asked for; an existing account keeps what it has
                         type = initial?.type ?: "BANK",
-                        openingBalancePaise = opening
+                        openingBalancePaise = opening,
+                        currency = currency
                     )
                 )
             }
@@ -330,14 +340,50 @@ internal fun AccountDialog(
                     openingText = it
                     error = null
                 },
-                label = { Text("Opening balance (₹)") },
+                label = { Text("Opening balance (${currencyLabel(currency)})") },
                 placeholder = { Text("0") },
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal)
             )
+            // The currency: tap to choose from the list
+            val option = Currencies.optionFor(currency)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { pickingCurrency = true }
+                    .padding(vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("Currency", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(
+                        "${option.symbol.trim()}  ${option.code} · ${option.name}",
+                        style = MaterialTheme.typography.bodyLarge,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                Text("Change", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+            }
+            if (initial != null && initial.txnCount > 0 && Currencies.clean(initial.currency) != currency) {
+                Text(
+                    "The amounts already in this account keep their numbers; only the currency sign changes.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
             error?.let {
                 Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
             }
         }
+    }
+
+    if (pickingCurrency) {
+        CurrencyPickerDialog(
+            selected = currency,
+            onPick = { currency = it; error = null },
+            onDismiss = { pickingCurrency = false }
+        )
     }
 }
 

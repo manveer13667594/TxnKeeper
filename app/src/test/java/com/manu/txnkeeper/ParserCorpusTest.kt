@@ -13,6 +13,15 @@ import org.junit.Test
 class ParserCorpusTest {
     private fun lines(name: String): List<String> =
         javaClass.classLoader!!.getResourceAsStream(name)!!.bufferedReader(Charsets.UTF_8).readLines()
+            .map { line -> line.split("\t").joinToString("\t") { unquoted(it) } }
+
+    /** A spreadsheet wraps a field that has a comma in quotes (and doubles any quote inside it): undo that. */
+    private fun unquoted(field: String): String =
+        if (field.length >= 2 && field.startsWith("\"") && field.endsWith("\"")) {
+            field.substring(1, field.length - 1).replace("\"\"", "\"")
+        } else {
+            field
+        }
 
     private fun noonDaysAgo(now: Long, d: Int) = Calendar.getInstance().apply {
         timeInMillis = now; set(Calendar.HOUR_OF_DAY, 12); set(Calendar.MINUTE, 0)

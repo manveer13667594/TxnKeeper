@@ -88,7 +88,13 @@ private const val SHARE_DIVIDER = "━━━━━━━━━━━━━━"
  * the title and amount in bold, and a bold total at the end when there is more than one.
  * Bold is written the WhatsApp way (*like this*); Telegram and others show it as plain asterisks.
  */
-internal fun buildShareText(list: List<TransactionEntity>, accountNames: Map<Long, String>): String {
+internal fun buildShareText(
+    list: List<TransactionEntity>,
+    accountNames: Map<Long, String>,
+    /** Account id to currency code; an account missing here counts as the default currency. */
+    accountCurrencies: Map<Long, String> = emptyMap()
+): String {
+    fun currencyOf(t: TransactionEntity) = Currencies.clean(accountCurrencies[t.accountId])
     val sorted = list.sortedWith(compareByDescending<TransactionEntity> { it.dateTime }.thenByDescending { it.id })
     val several = sorted.size > 1
     val sb = StringBuilder()
@@ -103,7 +109,7 @@ internal fun buildShareText(list: List<TransactionEntity>, accountNames: Map<Lon
         val indent = if (several) "    " else ""
         sb.append("\n")
         sb.append(if (several) "${index + 1}. " else "").append("*").append(title).append("*\n")
-        sb.append(indent).append("*").append(formatSignedMoney(signed)).append("*\n")
+        sb.append(indent).append("*").append(formatSignedMoney(signed, currencyOf(t))).append("*\n")
         sb.append(indent).append(formatDateLong(t.dateTime)).append(", ").append(formatTime(t.dateTime)).append("\n")
         val details = listOf(t.paymentMethod, accountNames[t.accountId].orEmpty())
             .filter { it.isNotBlank() }
@@ -112,12 +118,17 @@ internal fun buildShareText(list: List<TransactionEntity>, accountNames: Map<Lon
         if (t.description.isNotBlank()) sb.append(indent).append(t.description.trim()).append("\n")
     }
     if (several) {
-        val income = sorted.filter { it.type == "INCOME" }.sumOf { it.amountPaise }
-        val expense = sorted.filter { it.type == "EXPENSE" }.sumOf { it.amountPaise }
         sb.append("\n").append(SHARE_DIVIDER).append("\n")
-        sb.append("*Income:* ").append(formatMoney(income)).append("\n")
-        sb.append("*Expense:* ").append(formatMoney(expense)).append("\n")
-        sb.append("*Net:* ").append(formatBalance(income - expense)).append("\n")
+        // One block per currency: amounts of different currencies are never added together
+        val groups = sorted.groupBy { currencyOf(it) }
+        groups.toSortedMap().forEach { (currency, items) ->
+            val income = items.filter { it.type == "INCOME" }.sumOf { it.amountPaise }
+            val expense = items.filter { it.type == "EXPENSE" }.sumOf { it.amountPaise }
+            if (groups.size > 1) sb.append("*").append(currency).append("*\n")
+            sb.append("*Income:* ").append(formatMoney(income, currency)).append("\n")
+            sb.append("*Expense:* ").append(formatMoney(expense, currency)).append("\n")
+            sb.append("*Net:* ").append(formatBalance(income - expense, currency)).append("\n")
+        }
     }
     if (SHARE_FOOTER.isNotBlank()) {
         sb.append("\n_").append(SHARE_FOOTER).append("_")
@@ -148,10 +159,12 @@ internal suspend fun shareTransactions(
     list: List<TransactionEntity>,
     accountNames: Map<Long, String>,
     /** Tag names per transaction id (for the CSV file). */
-    tagNames: Map<Int, List<String>> = emptyMap()
+    tagNames: Map<Int, List<String>> = emptyMap(),
+    /** Account id to currency code. */
+    accountCurrencies: Map<Long, String> = emptyMap()
 ) {
     if (format == ShareFormat.TEXT) {
-        shareText(context, buildShareText(list, accountNames))
+        shareText(context, buildShareText(list, accountNames, accountCurrencies))
         return
     }
     // The file is handed over through a FileProvider: say so plainly if the app was updated without the manifest part
@@ -175,6 +188,7 @@ internal suspend fun shareTransactions(
                     type = it.type,
                     paymentMethod = it.paymentMethod,
                     accountName = accountNames[it.accountId].orEmpty(),
+                    currency = Currencies.clean(accountCurrencies[it.accountId]),
                     description = it.description,
                     tags = tagNames[it.id].orEmpty()
                 )

@@ -81,8 +81,9 @@ internal fun SmartInsights(
 ) {
     val otherColor = ChartOtherColor
     val tagColors = tagsOf.values.flatten().distinctBy { it.id }.associate { it.id to tagColor(it.colorIndex) }
-    val habits = remember(txns, days, base, tagsOf, otherColor) {
-        computeHabits(txns, days, base, tagsOf, tagColors, otherColor)
+    val currency = LocalMoneyCurrency.current
+    val habits = remember(txns, days, base, tagsOf, otherColor, currency) {
+        computeHabits(txns, days, base, tagsOf, tagColors, otherColor, currency)
     } ?: return
 
     Column(modifier = modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -110,13 +111,14 @@ internal fun SmartInsights(
 
 @Composable
 private fun ComparisonCard(spent: Long, before: Long?) {
+    val currency = LocalMoneyCurrency.current
     val scheme = MaterialTheme.colorScheme
     ManuCard(modifier = Modifier.fillMaxWidth()) {
         Column(modifier = Modifier.padding(vertical = ManuDesignSystem.spacing.md)) {
             if (before == null || before <= 0L) {
                 Text("You spent", style = MaterialTheme.typography.labelMedium, color = scheme.onSurfaceVariant)
                 Text(
-                    formatMoney(spent), style = MaterialTheme.typography.headlineSmall,
+                    formatMoney(spent, currency), style = MaterialTheme.typography.headlineSmall,
                     fontWeight = FontWeight.Bold, color = ExpenseColor
                 )
                 Text(
@@ -133,7 +135,7 @@ private fun ComparisonCard(spent: Long, before: Long?) {
             )
             Row(verticalAlignment = Alignment.Bottom) {
                 Text(
-                    text = formatMoney(abs(diff)),
+                    text = formatMoney(abs(diff), currency),
                     style = MaterialTheme.typography.headlineSmall,
                     fontWeight = FontWeight.Bold,
                     color = if (less) IncomeColor else ExpenseColor
@@ -154,6 +156,7 @@ private fun ComparisonCard(spent: Long, before: Long?) {
 
 @Composable
 private fun CompareBar(label: String, paise: Long, fraction: Float, color: Color) {
+    val currency = LocalMoneyCurrency.current
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -174,7 +177,7 @@ private fun CompareBar(label: String, paise: Long, fraction: Float, color: Color
             )
         }
         Text(
-            formatMoney(paise), style = MaterialTheme.typography.labelMedium,
+            formatMoney(paise, currency), style = MaterialTheme.typography.labelMedium,
             fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(start = 10.dp), maxLines = 1
         )
     }
@@ -184,6 +187,7 @@ private fun CompareBar(label: String, paise: Long, fraction: Float, color: Color
 
 @Composable
 private fun DayCalendarCard(h: Habits) {
+    val currency = LocalMoneyCurrency.current
     val scheme = MaterialTheme.colorScheme
     var picked by remember(h) { mutableStateOf<LocalDate?>(null) }
     val maxDay = (h.perDay.values.maxOrNull() ?: 1L).coerceAtLeast(1L)
@@ -249,7 +253,7 @@ private fun DayCalendarCard(h: Habits) {
             val p = picked
             Text(
                 text = if (p == null) "Tap a day" else
-                    "${p.format(fmt)} · " + ((h.perDay[p] ?: 0L).let { if (it == 0L) "nothing spent" else formatMoney(it) }),
+                    "${p.format(fmt)} · " + ((h.perDay[p] ?: 0L).let { if (it == 0L) "nothing spent" else formatMoney(it, currency) }),
                 style = MaterialTheme.typography.labelMedium,
                 color = scheme.onSurfaceVariant,
                 modifier = Modifier.padding(top = 10.dp)
@@ -262,6 +266,7 @@ private fun DayCalendarCard(h: Habits) {
 
 @Composable
 private fun SplitCard(h: Habits) {
+    val currency = LocalMoneyCurrency.current
     val scheme = MaterialTheme.colorScheme
     val total = h.split.sumOf { it.paise }.coerceAtLeast(1L)
     ManuCard(modifier = Modifier.fillMaxWidth()) {
@@ -301,7 +306,7 @@ private fun SplitCard(h: Habits) {
                         maxLines = 1, overflow = TextOverflow.Ellipsis
                     )
                     Text(
-                        formatMoney(it.paise), style = MaterialTheme.typography.bodyMedium,
+                        formatMoney(it.paise, currency), style = MaterialTheme.typography.bodyMedium,
                         fontWeight = FontWeight.SemiBold
                     )
                     Text(
@@ -350,7 +355,8 @@ private fun computeHabits(
     base: ChartInsights?,
     tagsOf: Map<Int, List<TagEntity>>,
     tagColors: Map<Long, Color>,
-    otherColor: Color
+    otherColor: Color,
+    currency: String
 ): Habits? {
     if (all.isEmpty()) return null
     val zone = ZoneId.systemDefault()
@@ -398,7 +404,7 @@ private fun computeHabits(
     // The big one and the habit
     val things = ArrayList<Pair<String, Pair<String, String>>>()
     base?.biggestExpense?.let {
-        things += "Biggest expense" to (it.txn.title.ifBlank { formatDateLong(it.txn.dateTime) } to formatMoney(it.txn.amountPaise))
+        things += "Biggest expense" to (it.txn.title.ifBlank { formatDateLong(it.txn.dateTime) } to formatMoney(it.txn.amountPaise, currency))
     }
     expenses.filter { it.title.isNotBlank() }
         .groupBy { it.title.trim().lowercase() }
@@ -406,7 +412,7 @@ private fun computeHabits(
         .maxByOrNull { e -> e.value.sumOf { it.amountPaise } }
         ?.let { (_, list) ->
             things += "You keep buying" to
-                    ("${list.first().title.trim()} · ${list.size} times" to formatMoney(list.sumOf { it.amountPaise }))
+                    ("${list.first().title.trim()} · ${list.size} times" to formatMoney(list.sumOf { it.amountPaise }, currency))
         }
 
     return Habits(spent, noSpend, heatDays, lastDay, perDay, busiest, split, things)

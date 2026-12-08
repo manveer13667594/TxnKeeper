@@ -15,7 +15,7 @@ object DatabaseModule {
                 AppDatabase::class.java,
                 "txnkeeper_database"
             )
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7)
                 .addCallback(SEED_DEFAULT_ACCOUNT)
                 .addCallback(REPAIR_OVERSIZED_AMOUNTS)
                 .build().also { instance = it }
