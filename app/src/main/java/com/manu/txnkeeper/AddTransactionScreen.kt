@@ -168,6 +168,19 @@ class TxnFormState {
     /** A short note shown above the form (for example after scanning a receipt). */
     var notice by mutableStateOf<String?>(null)
 
+    /**
+     * A currency the text of the last scan or recording named, waiting for the Add page to pick the
+     * account that holds it (the page knows the accounts; the form does not). The page clears it once
+     * it has acted. Not saved with the form.
+     */
+    var pendingCurrency by mutableStateOf<CurrencyMention?>(null)
+
+    /**
+     * Set when a found currency made the page switch accounts: the account it left and the one it went
+     * to. Un-ticking "Fill from image" undoes the switch (if you have not changed the account since).
+     */
+    var currencySwitch by mutableStateOf<Pair<Long, Long>?>(null)
+
     /** Other possible titles for a photographed product (tap one to use it). Not saved with the form. */
     var titleSuggestions by mutableStateOf<List<String>>(emptyList())
 
@@ -217,6 +230,13 @@ class TxnFormState {
         batchTagsPending = true
         // How to use the entries is shown once by the tutorial (BatchTour.kt), not written here
         notice = "Heard: \"$heard\""
+        // One account holds the whole recording, so its currency comes from the first entry that names one
+        pendingCurrency = list.firstNotNullOfOrNull { it.currency }
+        val named = list.mapNotNull { it.currency?.primary }.distinct()
+        if (named.size > 1) {
+            notice += "\n\nThese entries name different currencies (${named.joinToString(", ")}). " +
+                    "\"Save & exit\" puts all of them in one account; use \"Save & next\" and pick the account for each."
+        }
     }
 
     /** Shows another entry of the batch (what you changed in the current one is kept). */
@@ -378,6 +398,8 @@ class TxnFormState {
         tagIds = emptySet()
         items = emptyList()
         scanned = null
+        pendingCurrency = null
+        currencySwitch = null
     }
 
     /**
@@ -394,6 +416,10 @@ class TxnFormState {
             if (startOfDay(dateTime) == startOfDay(it)) dateTime = System.currentTimeMillis()
         }
         p.description?.let { if (description == it) description = "" }
+        // The account a found currency switched to goes back, unless you picked another one since
+        currencySwitch?.let { (from, to) -> if (accountId == to) accountId = from }
+        currencySwitch = null
+        pendingCurrency = null
         titleSuggestions = emptyList()
         notice = null
     }
@@ -410,6 +436,8 @@ class TxnFormState {
         // The receipt's day, with the current time of day
         parsed.dateMillis?.let { dateTime = onDayAtTimeOf(it, System.currentTimeMillis()) }
         parsed.description?.let { description = it }
+        // The account is picked by the Add page, which knows the accounts
+        parsed.currency?.let { pendingCurrency = it }
         notice = message
     }
 }
@@ -517,6 +545,37 @@ fun AddTransactionScreen(
                 form.titleSuggestions = outcome.suggestions
             }
         }
+    }
+
+    // A currency named in the text of a scan or recording picks the account that holds it: the form
+    // switches to that account, or offers to make one when there is none. Currency found in the text
+    // always wins over the account that happened to be selected; a text with no currency changes nothing.
+    LaunchedEffect(form.pendingCurrency, accounts) {
+        val mention = form.pendingCurrency ?: return@LaunchedEffect
+        if (accounts.isEmpty()) return@LaunchedEffect   // wait until the accounts are loaded
+        form.pendingCurrency = null
+        val decision = CurrencyChoice.decide(
+            mention = mention,
+            accounts = accounts,
+            currentAccountId = account?.id,
+            appDefault = Currencies.appDefault(),
+            preferredAccountId = settings.validDefaultAccountId(accounts.map { it.id })
+        )
+        val note = when (decision) {
+            is CurrencyDecision.UseAccount -> {
+                val target = accounts.first { it.id == decision.accountId }
+                form.currencySwitch = (account?.id ?: target.id) to target.id
+                form.accountId = target.id
+                CurrencyChoice.note(decision, Currencies.clean(target.currency), target.name)
+            }
+            is CurrencyDecision.NeedAccount -> {
+                newAccountCurrency = decision.code
+                addAccountOpen = true
+                CurrencyChoice.note(decision, decision.code)
+            }
+            CurrencyDecision.Keep -> null
+        }
+        if (note != null) form.notice = listOfNotNull(form.notice, note).joinToString("\n")
     }
 
     // With bill items, the amount is their total

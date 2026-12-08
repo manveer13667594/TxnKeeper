@@ -284,6 +284,32 @@ class AppSettings(context: Context) {
     fun validDefaultAccountId(accountIds: Collection<Long>): Long? =
         defaultAccountId?.takeIf { it in accountIds }
 
+    /**
+     * The app-wide default currency, or null for "automatic" (the phone's region). Every account keeps
+     * its own currency; this is what a NEW account starts with, and how a bare "$" or "¥" in a scan or
+     * recording is read. See [Currencies.appDefault].
+     */
+    var defaultCurrencyChoice by mutableStateOf<String?>(readDefaultCurrency())
+        private set
+
+    /** Pass null to go back to automatic. A code the app does not offer is ignored. */
+    fun updateDefaultCurrency(code: String?) {
+        val clean = code?.let { c -> c.trim().uppercase().takeIf { Currencies.isSupported(it) } }
+        if (code != null && clean == null) return
+        defaultCurrencyChoice = clean
+        Currencies.preferred = clean
+        prefs.edit().apply {
+            if (clean == null) remove(KEY_DEFAULT_CURRENCY) else putString(KEY_DEFAULT_CURRENCY, clean)
+        }.apply()
+    }
+
+    private fun readDefaultCurrency(): String? {
+        val saved = prefs.getString(KEY_DEFAULT_CURRENCY, null)?.takeIf { Currencies.isSupported(it) }
+        // Other code (new accounts, scans) reads it from [Currencies], so it is set as soon as settings load
+        Currencies.preferred = saved
+        return saved
+    }
+
     /** The method picked in Settings, which may no longer be in the list. See [defaultPayment]. */
     private var chosenDefaultPayment by mutableStateOf<String?>(prefs.getString(KEY_DEFAULT_PAYMENT, null))
 
@@ -310,6 +336,7 @@ class AppSettings(context: Context) {
         const val KEY_DEFAULT_TYPE = "default_type"
         const val KEY_DEFAULT_ACCOUNT = "default_account_id"
         const val KEY_DEFAULT_PAYMENT = "default_payment"
+        const val KEY_DEFAULT_CURRENCY = "default_currency"
         const val KEY_THEME_MODE = "theme_mode"
         const val KEY_LAST_QUICK_ACTION = "last_quick_widget_action"
         const val KEY_PAYMENT_METHODS = "payment_methods"

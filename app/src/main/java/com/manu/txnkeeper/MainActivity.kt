@@ -278,7 +278,7 @@ fun TxnkeeperApp(
     // Safety net: there is always at least one account (the database adds it, this covers odd cases)
     LaunchedEffect(Unit) {
         safeWrite(context, null) {
-            if (dao.accountCount() == 0) dao.insertAccount(AccountEntity(name = DEFAULT_ACCOUNT_NAME, currency = Currencies.forPhone()))
+            if (dao.accountCount() == 0) dao.insertAccount(AccountEntity(name = DEFAULT_ACCOUNT_NAME, currency = Currencies.appDefault()))
         }
     }
     // Housekeeping: delete image files that no transaction uses. Only files a day old or more, so an

@@ -124,6 +124,19 @@ object Currencies {
         return clean(code)
     }
 
+    /**
+     * The app-wide default currency picked in Settings > Defaults, or null for "automatic" (the phone's
+     * region). AppSettings keeps it up to date; everything else reads it through [appDefault].
+     */
+    @Volatile
+    var preferred: String? = null
+
+    /**
+     * The app-wide default: what a new account starts with, and the first guess when a text only says
+     * "$" or "¥". An account's own currency still decides how its amounts are shown; this never changes one.
+     */
+    fun appDefault(): String = preferred?.takeIf { isSupported(it) } ?: forPhone()
+
     /** A code that can be trusted: unknown or blank text becomes [DEFAULT_CURRENCY]. */
     fun clean(code: String?): String {
         val c = code?.trim()?.uppercase(Locale.ROOT).orEmpty()

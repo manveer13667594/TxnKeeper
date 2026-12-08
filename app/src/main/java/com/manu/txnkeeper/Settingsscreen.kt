@@ -39,6 +39,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.AccountBalanceWallet
+import androidx.compose.material.icons.filled.AttachMoney
 import androidx.compose.material.icons.filled.BugReport
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CreditCard
@@ -774,6 +775,45 @@ private fun DefaultsPage(
                 )
             }
         }
+    }
+
+    // ---- Currency: app-wide. Each account keeps its own currency; this is what NEW accounts start with
+    // and how a bare "$" or "¥" in a scan or recording is read.
+    var currencyPickerOpen by remember { mutableStateOf(false) }
+    val chosenCurrency = settings.defaultCurrencyChoice
+    val phoneCurrency = remember { Currencies.forPhone() }
+    DefaultsSection(
+        title = "Currency",
+        icon = Icons.Default.AttachMoney,
+        caption = "Starts new accounts and settles a bare \$ or ¥ in scans and voice. " +
+                "A currency named in the text always wins; each account keeps its own."
+    ) {
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(ManuDesignSystem.spacing.sm),
+            verticalArrangement = Arrangement.spacedBy(ManuDesignSystem.spacing.sm)
+        ) {
+            ManuChip(
+                label = "Auto ($phoneCurrency)",
+                selected = chosenCurrency == null,
+                onClick = { settings.updateDefaultCurrency(null) }
+            )
+            // The popular ones, plus the chosen one when it is not among them
+            (Currencies.PINNED_CODES + listOfNotNull(chosenCurrency)).distinct().forEach { code ->
+                ManuChip(
+                    label = code,
+                    selected = chosenCurrency == code,
+                    onClick = { settings.updateDefaultCurrency(code) }
+                )
+            }
+            ManuChip(label = "More…", selected = false, onClick = { currencyPickerOpen = true })
+        }
+    }
+    if (currencyPickerOpen) {
+        CurrencyPickerDialog(
+            selected = chosenCurrency ?: phoneCurrency,
+            onPick = { settings.updateDefaultCurrency(it) },
+            onDismiss = { currencyPickerOpen = false }
+        )
     }
 
     // ---- Payment method (from your list; add or remove methods on the Payment methods page)

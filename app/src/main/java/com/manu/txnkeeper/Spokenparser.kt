@@ -135,6 +135,10 @@ object SpokenTransactionParser {
             .replace("$", " dollars ")
             .replace("€", " euros ")
             .replace("£", " pounds ")
+            .replace("¥", " yen ")
+            .replace("₩", " krw ")
+            .replace("฿", " baht ")
+            .replace("₱", " php ")
             .replace(Regex("""(?<=\d),(?=\d{3})"""), "")   // 2,300 -> 2300
             .replace('-', ' ')
             .replace("/ ", " ")
@@ -398,6 +402,7 @@ object SpokenTransactionParser {
         val (title, description) = findTitle(tokens, type)
         val amount = findAmount(tokens, ctx)
         val date = findDate(tokens, now)
+        val currency = findCurrency(tokens, amount?.second)
         val afterAmount = if (amount != null) tokens.drop(amount.second + 1) else emptyList()
         return Seg(
             tx = ParsedTransaction(
@@ -406,7 +411,8 @@ object SpokenTransactionParser {
                 type = type,
                 paymentMethod = findPaymentMethod(tokens.joinToString(" ") { it.low }),
                 dateMillis = date?.millis,
-                description = description
+                description = description,
+                currency = currency
             ),
             amountIdx = amount?.second ?: Int.MAX_VALUE,
             size = tokens.size,
@@ -420,7 +426,29 @@ object SpokenTransactionParser {
 
     // ------------------------------------------------------------- amount
 
-    private val currencyWords = setOf("rupees", "rupee", "rs", "inr", "rupaye", "dollars", "dollar", "usd", "euros", "euro", "eur", "pounds", "pound", "gbp")
+    private val currencyWords = setOf("rupees", "rupee", "rs", "inr", "rupaye", "dollars", "dollar", "usd", "euros", "euro", "eur", "pounds", "pound", "gbp") +
+            CurrencyDetector.words
+
+    /**
+     * The currency said with the amount: the word just after or before it ("500 rupees", "dollars 5"),
+     * "US / Canadian / Australian dollars" included; failing that, any currency word in the sentence.
+     */
+    private fun findCurrency(tokens: List<Tok>, amountAt: Int?): CurrencyMention? {
+        fun at(i: Int): CurrencyMention? {
+            val word = tokens.getOrNull(i)?.low ?: return null
+            // "us dollars", "canadian dollars": the word before the currency word can name the country
+            tokens.getOrNull(i - 1)?.low?.let { before ->
+                CurrencyDetector.fromWord("$before $word")?.let { return it }
+            }
+            return CurrencyDetector.fromWord(word)
+        }
+        if (amountAt != null) {
+            for (d in intArrayOf(1, -1, 2, -2)) at(amountAt + d)?.let { return it }
+        }
+        for (i in tokens.indices) at(i)?.let { return it }
+        return null
+    }
+
     private val timeUnits = setOf(
         "day", "days", "hour", "hours", "minute", "minutes", "week", "weeks",
         "month", "months", "year", "years", "am", "pm", "percent", "min", "mins", "sec", "seconds"

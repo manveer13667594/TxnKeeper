@@ -286,14 +286,14 @@ internal fun AccountDialog(
     takenNames: Set<String>,
     onSave: (AccountEntity) -> Unit,
     onDismiss: () -> Unit,
-    /** The currency a new account starts with (null: the phone's own). */
+    /** The currency a new account starts with (null: the app-wide default from Settings, else the phone's own). */
     startCurrency: String? = null
 ) {
     var name by remember { mutableStateOf(initial?.name ?: "") }
     var openingText by remember {
         mutableStateOf(initial?.openingBalancePaise?.takeIf { it != 0L }?.let { formatAmountPaise(it) } ?: "")
     }
-    var currency by remember { mutableStateOf(Currencies.clean(initial?.currency ?: startCurrency ?: Currencies.forPhone())) }
+    var currency by remember { mutableStateOf(Currencies.clean(initial?.currency ?: startCurrency ?: Currencies.appDefault())) }
     var pickingCurrency by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
 

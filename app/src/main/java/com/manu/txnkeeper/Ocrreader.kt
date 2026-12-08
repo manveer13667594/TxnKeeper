@@ -205,7 +205,8 @@ fun rememberOcrController(): OcrController {
 /** The detected fields on one line for the note above the form: "Rahul · ₹35 · Expense · UPI". */
 fun ocrDetectedLine(p: ParsedTransaction, currency: String = DEFAULT_CURRENCY): String = listOfNotNull(
     p.title,
-    p.amount?.let { currencySymbol(currency).trim() + if (it % 1.0 == 0.0) it.toLong().toString() else it.toString() },
+    // A currency the text names for sure is shown with its own sign, whatever the form is in now
+    p.amount?.let { currencySymbol(p.currency?.takeIf { c -> c.isExact }?.primary ?: currency).trim() + if (it % 1.0 == 0.0) it.toLong().toString() else it.toString() },
     p.type?.lowercase()?.replaceFirstChar { it.uppercase() },
     p.paymentMethod,
     p.dateMillis?.let {

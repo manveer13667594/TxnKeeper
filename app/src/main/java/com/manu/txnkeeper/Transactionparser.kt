@@ -23,7 +23,12 @@ data class ParsedTransaction(
     val type: String? = null,           // "EXPENSE" or "INCOME"
     val paymentMethod: String? = null,  // "CASH", "UPI", "CARD" or "BANK TRANSFER"
     val dateMillis: Long? = null,
-    val description: String? = null
+    val description: String? = null,
+    /**
+     * The currency the text names ("USD", "₹", "yen"), or null when it names none. Kept apart from the
+     * fields above on purpose: it does not count towards [isEmpty], it only picks the account.
+     */
+    val currency: CurrencyMention? = null
 ) {
     val isEmpty: Boolean
         get() = title == null && amount == null && type == null &&
@@ -43,20 +48,26 @@ object TransactionParser {
         val lower = fullText.lowercase(Locale.ROOT)
 
         val type = findType(clean, lower)
+        val amount = findAmountScored(clean)
         return ParsedTransaction(
             title = findTitle(clean, type) ?: findShopName(clean, lower),
-            amount = findAmount(clean),
+            amount = amount?.value,
             type = type,
             paymentMethod = findPaymentMethod(lower),
             dateMillis = findDate(fullText),
-            description = findReference(fullText)
+            description = findReference(fullText),
+            // The sign written with the chosen amount, else the one the text mentions most
+            currency = amount?.currency ?: CurrencyDetector.detect(fullText)
         )
     }
 
     // ---------------------------------------------------------------- amount
 
     private val currencyAmount = Regex(
-        """(?:[$€£]|₹|rs\.?|inr|rupees?|usd|eur|gbp|cad|aud|aed|dollars?|euros?)\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)""",
+        """(?:[$€£]|₹|rs\.?|inr|rupees?|usd|eur|gbp|cad|aud|aed|dollars?|euros?""" +
+            // More currencies: other symbols, and codes / words that must stand alone ("chf 45", not "archf 45")
+            """|[¥￥₩₽₺₪₱₫฿₦₴৳円元]|(?<![A-Za-z])(?:chf|jpy|cny|rmb|sgd|hkd|nzd|sar|qar|myr|thb|krw|zar|sek|nok|dkk|pln|brl|mxn|pkr|bdt|lkr|npr|idr|php|vnd|egp|ngn|kes|czk|huf|ils|yen|yuan|baht|ringgit|dirhams?|riyals?)(?![A-Za-z])""" +
+            """)\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)""",
         RegexOption.IGNORE_CASE
     )
 
@@ -112,11 +123,12 @@ object TransactionParser {
         return if (clean.isEmpty()) null else findAmountScored(clean)?.score
     }
 
-    private class AmountGuess(val value: Double, val score: Double)
+    private class AmountGuess(val value: Double, val score: Double, val currency: CurrencyMention?)
 
     private fun findAmountScored(lines: List<OcrLine>): AmountGuess? {
         val maxHeight = lines.maxOf { it.height }.coerceAtLeast(1)
         var best: Double? = null
+        var bestCurrency: CurrencyMention? = null
         var bestScore = 3.5   // anything weaker than this is not trusted
 
         lines.forEachIndexed { i, line ->
@@ -150,14 +162,22 @@ object TransactionParser {
             currencyAmount.findAll(withCurrencyFromAbove).forEach { match ->
                 val value = toAmount(match.groupValues[1]) ?: return@forEach
                 val score = 4.0 + keywordBonus + sizeBonus + ownBonus
-                if (score > bestScore) { bestScore = score; best = value }
+                if (score > bestScore) {
+                    bestScore = score; best = value
+                    // The sign written just before this figure. When the sign was on the line above, the
+                    // "Rs " added in front of this line stands in for it and is not read.
+                    val numberAt = match.groups[1]!!.range.first
+                    bestCurrency = if (currencyFromAbove && match.range.first == 0)
+                        lines.getOrNull(i - 1)?.text?.let { CurrencyDetector.atEnd(it) }
+                    else CurrencyDetector.before(withCurrencyFromAbove, numberAt)
+                }
             }
 
             // Candidates that are just a big number on their own line
             (if (prevEndsInBalance) null else bareAmountLine.find(scan))?.let { match ->
                 val value = toAmount(match.groupValues[1]) ?: return@let
                 val score = 1.0 + keywordBonus + sizeBonus
-                if (score > bestScore) { bestScore = score; best = value }
+                if (score > bestScore) { bestScore = score; best = value; bestCurrency = null }
             }
 
             // "Net Amount 2622.00" with the number at the end of the same line
@@ -165,7 +185,7 @@ object TransactionParser {
                 endsWithDecimal.find(line.text)?.let { match ->
                     val value = toAmount(match.groupValues[1]) ?: return@let
                     val score = 5.0 + keywordBonus + sizeBonus
-                    if (score > bestScore) { bestScore = score; best = value }
+                    if (score > bestScore) { bestScore = score; best = value; bestCurrency = null }
                 }
             }
 
@@ -175,11 +195,11 @@ object TransactionParser {
                 totalLabelFigure.find(scan)?.let { match ->
                     val value = toAmount(match.groupValues[1]) ?: return@let
                     val score = 1.5 + keywordBonus + sizeBonus
-                    if (score > bestScore) { bestScore = score; best = value }
+                    if (score > bestScore) { bestScore = score; best = value; bestCurrency = null }
                 }
             }
         }
-        return best?.let { AmountGuess(it, bestScore) }
+        return best?.let { AmountGuess(it, bestScore, bestCurrency) }
     }
 
     // ------------------------------------------------------------------ type
