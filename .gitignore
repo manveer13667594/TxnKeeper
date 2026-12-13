@@ -21,3 +21,4 @@ keystore.properties
 
 # Signed builds
 /app/release/
+/tools/
