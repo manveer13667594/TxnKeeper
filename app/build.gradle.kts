@@ -142,6 +142,8 @@ dependencies {
     implementation("com.google.mlkit:text-recognition:16.0.1")
     // Names the main object in a photo (notebook, bottle ...) when the receipt text gives no title
     implementation("com.google.mlkit:image-labeling:17.0.9")
+    // Google Entity Extraction: finds money and dates in text, with their positions (debug comparison; English model downloads once)
+    implementation("com.google.mlkit:entity-extraction:16.0.0-beta6")
     implementation("com.github.manveer13667594:ManuDesignSystem:v1.0.7")
     // Plays the speaking animation (res/raw/voice_speaking.riv) on the voice screen
     implementation("app.rive:rive-android:10.4.5")
@@ -160,6 +162,10 @@ dependencies {
     implementation("androidx.glance:glance-material3:1.1.1")
     ksp("androidx.room:room-compiler:2.8.5")
     implementation(project(":whisperkit"))
+    // JNA: the bridge the Rust reading model's Kotlin bindings (uniffi.tx_extractor) use to call libtx_extractor.so
+    implementation("net.java.dev.jna:jna:5.17.0@aar")
+    // ONNX Runtime for Android: runs the PaddleOCR PP-OCRv5 comparison models (debug builds only use it)
+    implementation("com.microsoft.onnxruntime:onnxruntime-android:1.22.0")
     implementation("androidx.compose.material:material-icons-extended:1.7.8")
     // Line chart for the stats screen (View-based, shown inside Compose with AndroidView)
     implementation("com.github.PhilJay:MPAndroidChart:v3.1.0")

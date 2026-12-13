@@ -28,7 +28,9 @@ data class ParsedTransaction(
      * The currency the text names ("USD", "₹", "yen"), or null when it names none. Kept apart from the
      * fields above on purpose: it does not count towards [isEmpty], it only picks the account.
      */
-    val currency: CurrencyMention? = null
+    val currency: CurrencyMention? = null,
+    /** Clock time of the receipt (ms since midnight) when the on-device model read one; the rules never do. */
+    val timeOfDayMs: Long? = null
 ) {
     val isEmpty: Boolean
         get() = title == null && amount == null && type == null &&
@@ -48,16 +50,22 @@ object TransactionParser {
         val lower = fullText.lowercase(Locale.ROOT)
 
         val type = findType(clean, lower)
-        val amount = findAmountScored(clean)
+        // A total that only one region's labels can name ("合計", "Zahlbetrag", "Amount(Rs)") is
+        // trusted over the general scoring, which does not know those words. See RegionRules.kt.
+        val regionTotal = ReceiptRegions.total(clean)
+        val amount = if (regionTotal != null) null else findAmountScored(clean)
+        val found = amount?.currency ?: CurrencyDetector.detect(fullText)
         return ParsedTransaction(
             title = findTitle(clean, type) ?: findShopName(clean, lower),
-            amount = amount?.value,
+            amount = regionTotal ?: amount?.value,
             type = type,
-            paymentMethod = findPaymentMethod(lower),
-            dateMillis = findDate(fullText),
+            paymentMethod = findPaymentMethod(lower) ?: ReceiptRegions.payment(lower),
+            dateMillis = ReceiptRegions.date(fullText, ::buildDate) ?: findDate(fullText),
             description = findReference(fullText),
-            // The sign written with the chosen amount, else the one the text mentions most
-            currency = amount?.currency ?: CurrencyDetector.detect(fullText)
+            // The sign written with the chosen amount, else the one the text mentions most,
+            // then settled by regional hints (a GST number means rupees, kana means yen)
+            currency = ReceiptRegions.currency(fullText, found),
+            timeOfDayMs = ReceiptTime.find(fullText)
         )
     }
 
@@ -154,7 +162,8 @@ object TransactionParser {
             val keywordBonus =
                 (if (amountWords.any { nearby.contains(it) }) 2.0 else 0.0) +
                         (if (strongAmountWords.any { nearby.contains(it) }) 4.0 else 0.0)
-            val sizeBonus = 3.0 * line.height / maxHeight
+            // Promo text ("win $1,000") and tax-only totals ("IMPU TOTAL") lose points (RegionGlobal.kt)
+            val sizeBonus = 3.0 * line.height / maxHeight - ReceiptRegions.penalty(lowerLine)
             // The label sits on this very line ("Total Fare Rs 768.60"), so it beats a fee line next to it
             val ownBonus = if (strongAmountWords.any { lowerLine.contains(it) }) 1.5 else 0.0
 
@@ -249,7 +258,8 @@ object TransactionParser {
     // -------------------------------------------------------- payment method
 
     private val upiRegex = Regex("""\b(upi|gpay|google pay|phonepe|paytm|bhim|amazon pay|bharatpe|mobikwik|freecharge)\b""")
-    private val vpaRegex = Regex("""[\w.\-]{2,}@[a-z]{2,}""")
+    // "name@oksbi" is a UPI id; "name@email.com" (a dot and a letter after) is an e-mail address
+    private val vpaRegex = Regex("""[\w.\-]{2,}@[a-z]{2,}(?!\w*\.[a-z])""")
     private val bankRegex = Regex("""\b(neft|imps|rtgs|bank transfer|net banking|netbanking)\b""")
     private val cardRegex = Regex("""\b(card|visa|mastercard|rupay|pos|amex|american express|maestro|diners)\b|(?<!a/c\s)(?<!ac\s)(?<!acct\s)(?:x{2,}|\*{2,})\s?\d{4}""")
     private val cashRegex = Regex("""\bcash\b""")
@@ -287,7 +297,7 @@ object TransactionParser {
     }
 
     /** Local noon of the given day, so the app's date picker shows the same calendar day. */
-    private fun buildDate(day: Int, month: Int, year: Int): Long? {
+    internal fun buildDate(day: Int, month: Int, year: Int): Long? {
         val y = if (year < 100) 2000 + year else year
         if (y !in 2000..2100 || month !in 1..12 || day !in 1..31) return null
         return try {
@@ -360,6 +370,7 @@ object TransactionParser {
             .replace(Regex("""\d{6,}"""), " ")        // phone numbers, references
             .replace(Regex("""\s+"""), " ")
             .trim(' ', ':', '-', ',', '.', '|')
+        s = s.replace(GlobalRules.taglineTail, "").trim(' ', ':', '-', ',', '.', '|')
         if (s.length < 2 || s.none { it.isLetter() }) return null
         if (s.length > 50) s = s.take(50).trim()
         // ALL CAPS names read better as Title Case
@@ -450,7 +461,7 @@ object TransactionParser {
         val letters = s.count { it.isLetter() }
         // mostly letters: "Store #1234" or "Rice 5kg 300/-" are not names
         if (letters < 3 || letters < s.count { !it.isWhitespace() } * 0.7) return false
-        return !notAShopName.containsMatchIn(s)
+        return !notAShopName.containsMatchIn(s) && !ReceiptRegions.notATitle(s)
     }
 
     /** The shop's name on a bill: the biggest text in the first few lines (the first one if sizes tie). */

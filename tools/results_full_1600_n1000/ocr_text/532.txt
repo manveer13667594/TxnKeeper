@@ -1,0 +1,37 @@
+SUSHI MENTAI -PANDAN INDAH
+.KMFF00DICI0US SDNBHD（1132106-H）
+NO.9-G,JALAN PERUBATAN2,
+PANDANINDAH，55100KUALA LUMPUR.
+Te1:+60328560385
+GST Reg.No:000897208320
+Tax Invoice
+Table T13
+Order#:275705
+Bi11#:V015-673381 Pax(s):0
+Date ：09-04-201819:22:25
+Cashier:Cashier
+Description aty U.price Total TAX
+Tori Teriyaki Don
+1x 12.80 12.80 SR
+Tako Ba11
+1x 0.00 0.00
+Sushi 1.80
+4x 1.80 7.20 SR
+Sushi 2.80
+2x 2.80 5.60 SR
+Green Tea
+1x 1.00 1.00 SR
+Total（Excluding GST): 26.60
+Serv. Charge(10%): 2.66
+GST Payable: 1.76
+Total (Inclusive of GST): 31.02
+Rounding Adj: -0.02
+TOTAL: 31.00
+Closed:0 09-04-2018 20:01:23
+Server:Cashier
+CASH: 31.00
+GST Summary Amount(RM) Tax(RM)
+SR (@ 6%) 29.26 1.76
+
+Thank You!!!
+Please Come Again!!!

@@ -1,0 +1,24 @@
+A06019
+UNIHAKKA INTERNATIONAL SDN BHD 07 Jun 2018 18:23
+(867388-U)
+12,JalanampiasPerindi
+Tampoi120JoorBh
+TAXINVOICE
+Invoice #:OR18060702170298
+Item Qty Total
+SR I001000035-1Meat+3Vege RM6.69 1 RM6.69
+SR 10000170- 1mppted Veggies RM1.50 1 RM1.50
+Total Amount: RM8.19
+GST @0%: RM0.00
+Rounding: RM0.01
+Nett Total: RM8.20
+Payment Mode Amount
+CASH RM8.20
+Change RM0.00
+GST Summary Arnount(RM) Tax(RM)
+SR=GST@0% 8.19 000
+GSTREG #000656195584
+BAR WANGRICE@PERMAS JAYA
+ThankYou & Come Again!
+Like andFlFac
+Facebook.com/BarWangRice

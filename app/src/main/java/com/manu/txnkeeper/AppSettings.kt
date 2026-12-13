@@ -129,6 +129,30 @@ class AppSettings(context: Context) {
     }
 
     /**
+     * Whether scanning opens the phone's own camera app (steadier pictures) instead of the in-app camera,
+     * which also has the gallery button. Falls back to the in-app camera when no camera app answers.
+     */
+    var useSystemCamera by mutableStateOf(prefs.getBoolean(KEY_SYSTEM_CAMERA, true))
+        private set
+
+    fun updateUseSystemCamera(on: Boolean) {
+        useSystemCamera = on
+        prefs.edit().putBoolean(KEY_SYSTEM_CAMERA, on).apply()
+    }
+
+    /**
+     * Whether the "Saved" screen (tick, what was saved, ad) opens after saving. When off, saving goes
+     * straight back to the list with a short "Transaction saved" message, which is faster for entering many.
+     */
+    var showSavedScreen by mutableStateOf(prefs.getBoolean(KEY_SHOW_SAVED_SCREEN, true))
+        private set
+
+    fun updateShowSavedScreen(on: Boolean) {
+        showSavedScreen = on
+        prefs.edit().putBoolean(KEY_SHOW_SAVED_SCREEN, on).apply()
+    }
+
+    /**
      * Whether a scanned or attached image fills the form by itself. It is the starting state of the
      * "Fill from image" box on the Add page (which can be changed for one transaction).
      */
@@ -138,6 +162,35 @@ class AppSettings(context: Context) {
     fun updateFillFromImageByDefault(on: Boolean) {
         fillFromImageByDefault = on
         prefs.edit().putBoolean(KEY_FILL_FROM_IMAGE, on).apply()
+    }
+
+    /** Debug builds only: whether the on-device model also reads each scan and spoken entry (see SmartExtractor). */
+    var smartExtraction by mutableStateOf(prefs.getBoolean(KEY_SMART, true))
+        private set
+
+    fun updateSmartExtraction(on: Boolean) {
+        smartExtraction = on
+        SmartExtractor.enabled = on
+        prefs.edit().putBoolean(KEY_SMART, on).apply()
+    }
+
+    /** Debug builds only: after a scan, open the "Review on image" screen (tap words to mark title, amount, date...) before the form. */
+    var reviewOnImage by mutableStateOf(prefs.getBoolean(KEY_REVIEW_ON_IMAGE, true))
+        private set
+
+    fun updateReviewOnImage(on: Boolean) {
+        reviewOnImage = on
+        prefs.edit().putBoolean(KEY_REVIEW_ON_IMAGE, on).apply()
+    }
+
+    /** Debug builds only: fill the form with the model's reading (rules + model) instead of the normal one. */
+    var fillFormWithModel by mutableStateOf(prefs.getBoolean(KEY_FILL_WITH_MODEL, false))
+        private set
+
+    fun updateFillFormWithModel(on: Boolean) {
+        fillFormWithModel = on
+        SmartExtractor.fillWithModel = on
+        prefs.edit().putBoolean(KEY_FILL_WITH_MODEL, on).apply()
     }
 
     /**
@@ -348,6 +401,11 @@ class AppSettings(context: Context) {
         const val KEY_INCLUDE_IMAGE = "include_image_default"
         const val KEY_HIDE_DEBUG = "hide_debug_features"
         const val KEY_FILL_FROM_IMAGE = "fill_from_image_default"
+        const val KEY_SMART = "smart_extraction"
+        const val KEY_SYSTEM_CAMERA = "use_system_camera"
+        const val KEY_REVIEW_ON_IMAGE = "review_on_image"
+        const val KEY_SHOW_SAVED_SCREEN = "show_saved_screen"
+        const val KEY_FILL_WITH_MODEL = "fill_with_model"
         const val KEY_EXPORT_IMAGES = "export_with_images_default"
         const val KEY_DISPLAY_NAME = "display_name"
         const val KEY_TOUR_PENDING = "home_tour_pending"

@@ -1,0 +1,33 @@
+ONE ONE THREE SEAFOOD RESTAURANT SDN BHD
+（1120908-M）
+NO.I,TAMAN SRI DENGKIL,JALAN AIRHITAM
+43800 DENGKIL,SELANGOR.
+(GSTReg.No:000670224384）
+Tax Invoice
+Tab1e 03
+B111:V001-539233 Order#:139336
+Date ：28-05-201823:28:57
+Cashier:113 CASHIER Pax(s): 0
+Qty Descrintion Total TAX
+B 70.00SR
+Grouper
+1 D 15.00SR
+Vege item
+1 D 8.00 SR
+Omellete Iten
+1 D 8.00SR
+White Rice
+1 D 5.00SR
+Beverage
+Total (Excluding GST): 106.00
+GST Payable: 6.36
+Total (Inclusive of GST): 112.36
+RoundingAdj: -0.01
+TOTAL: 112.35
+Closed:1 28-05-2018 23:50:00
+Server: 113 CASHIER
+CASH: 112.35
+GST Sumnary Amount（RM） Tax(RM)
+SR （6%） 106.00 6.36
+****ThankYou ****
+Please Come Again

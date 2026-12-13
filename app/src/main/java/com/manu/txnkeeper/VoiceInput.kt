@@ -656,7 +656,9 @@ internal fun fillFromSpeech(form: TxnFormState, text: String) {
         form.notice = "Could not hear anything. Try again, a bit closer to the mic."
         return
     }
+    val rulesStart = System.nanoTime()
     val found = SpokenTransactionParser.parseAll(text)
+    val rulesMs = (System.nanoTime() - rulesStart) / 1_000_000.0
     // Debug builds only: what was heard and what the parser made of it
     if (DebugMode.on) {
         DebugInsights.recordVoice(
@@ -671,12 +673,23 @@ internal fun fillFromSpeech(form: TxnFormState, text: String) {
     }
     // Nothing with an amount: still use whatever the parser could pick up (a title, a date...)
     val single = found.firstOrNull() ?: SpokenTransactionParser.parse(text)
-    if (single.isEmpty) {
-        form.notice = "Heard: \"$text\". Couldn't find transaction details in this."
-    } else {
-        form.fill(single, message = "Heard: \"$text\". Check the form, then save.")
+    // Debug builds only: the on-device model reads the same words, to compare with the normal parser.
+    // (Several transactions in one recording stay with the normal parser: the model reads one per text.)
+    val myCall = ++speechCall
+    SmartExtractor.compare(text, single, rulesMs) { cmp ->
+        if (myCall != speechCall) return@compare   // a newer recording was handled meanwhile
+        cmp?.let { DebugInsights.attachComparison(it) }
+        val merged = if (cmp != null && SmartExtractor.fillWithModel) cmp.merged else single
+        if (merged.isEmpty) {
+            form.notice = "Heard: \"$text\". Couldn't find transaction details in this."
+        } else {
+            form.fill(merged, message = "Heard: \"$text\". Check the form, then save.")
+        }
     }
 }
+
+/** Counts spoken texts, so a slow model answer for an old recording can't overwrite a newer one. */
+private var speechCall = 0
 
 /**
  * The icon at the right end of the Add page's top bar, there only when the two speech engines

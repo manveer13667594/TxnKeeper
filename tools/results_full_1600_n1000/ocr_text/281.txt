@@ -1,0 +1,27 @@
+004
+UNIHAKKA INTERNATIONAL SDN BHD
+03May 2018 18:27
+(867388-U)
+12, JalanTampoi 7/4,KawasanPerindustrian
+Tampoi,81200Johor Bahru,Johor
+TAXINVOICE
+Invoice #: OR18050302170448
+Item aty Total
+SR I00100000035-1Meat+3Vege
+$7.10 1 $7.10
+SR I00100000015-Vegetable
+$1.10 1 $1.10
+Total Amount: $8.20
+GST @6%: $0.46
+Nett Total: $8.20
+Payment Mode Amount
+CASH $8.20
+Change $0.00
+GST Summary Amount() Tax($)
+SR=GST@6% 7.74 0.46
+GST REG #000656195584
+BAR WANGRICE@PERMAS JAYA
+(Price Inclusive Of GST)
+Thank You & Come Again!
+Like and Follow Us on Facebook!
+Facebook.com/BarWangRice

@@ -1,0 +1,31 @@
+04053
+DI HUAN YA RESTAURANT
+Company Reg.No:JM0681589W
+5,JALANFERMAS 10/5,
+BANDAR BARU PERMAS JAYA.
+81750JOHOR BAHRU.JOHOR
+TELFAX07-3886322
+【GSTID : 001914093568]
+TAX INVOICE Table
+Inv No:199977 TA3
+Cashier: c001-
+Date: 07/04/2018-18.10:59
+Qty Description Total (RM)Tax
+1 106 33.00SR
+#TAKEAWAY#
+ROASTED DUCK VITH CHINESE
+HERB (HALF)
+Total Sales Amount 33.00
+GST 6% 1.98
+Rouncing Adjustmert 0.02
+TOTAL 35.00
+CASH 55.00
+Change Returned 20.00-
+Item Count: 1
+GST Sumrnary Amouint (RM) Tax(RM)
+SR=6% 33.00 1.98
+Thank You!
+Please Come Again
+Goods Sold Are Not Returnable!
+Closed by-c001- 07/04/2018-18:11:05
+-[POSWAY - MYTH POS SOLUTION]

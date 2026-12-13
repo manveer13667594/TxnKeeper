@@ -1,0 +1,3 @@
+010: total 169.80 MISSING, date 20-11-17 OK  (see ocr_text/010.txt)
+011: total 1.00 MISSING, date 23.03.18 OK  (see ocr_text/011.txt)
+024: total 269.40 OK, date 03 MAR 19 MISSING  (see ocr_text/024.txt)

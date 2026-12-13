@@ -1,0 +1,27 @@
+
+MONIGHCAEHOUSESBH (GSTREgNO:00599808）
+1
+www.moonlightcake.com
+T6 Table : Counter
+Date 04/06/201818:17:54
+7 Payment Type: Cash
+TAKE AWAY
+Butter slice Cheese * RM-0.20 RM4.15 ST
+Discount Europe Bun*# RM3.70 ST
+Discount RM-0.18
+Green Tea Mochi* RM3.30 ST
+Discount RM-0.16
+oast (B)-CoffeeCrCh RM-0.39 RM7.85 ST
+Wainut Multigrain* Discount RM3.95 ST
+Discount RM-0.19
+Total (IncI GST) RM21.83
+Rounding RMO.02
+Grand otaRM21.85
+Total Paid RM50.00
+Change RM28.15
+Discount Summary
+Discount RM1.12
+GST Summary
+GST Summary Item Amount(RM） GST（RM)
+ST=0% NS=0% 5 21.83 0.00 0.00 0.00
+04/06/201818:17:54

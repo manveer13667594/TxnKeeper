@@ -40,7 +40,10 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.AttachMoney
+import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.BugReport
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CreditCard
 import androidx.compose.material.icons.filled.DeleteForever
@@ -839,6 +842,17 @@ private fun DefaultsPage(
         }
     }
 
+    // ---- After saving: the Saved screen, or straight back to the list
+    SettingsCard {
+        SwitchRow(
+            icon = Icons.Default.CheckCircle,
+            title = "Saved screen",
+            subtitle = "Show a summary after saving. Off: back to the list with a short message",
+            checked = settings.showSavedScreen,
+            onCheckedChange = { settings.updateShowSavedScreen(it) }
+        )
+    }
+
     // ---- Images: whether a scanned or attached image is kept with a new transaction
     SettingsCard {
         SwitchRow(
@@ -850,12 +864,46 @@ private fun DefaultsPage(
         )
         HorizontalDivider()
         SwitchRow(
+            icon = Icons.Default.CameraAlt,
+            title = "Use phone's camera app",
+            subtitle = "Steadier photos. Off: the in-app camera, which also has a gallery button",
+            checked = settings.useSystemCamera,
+            onCheckedChange = { settings.updateUseSystemCamera(it) }
+        )
+        HorizontalDivider()
+        SwitchRow(
             icon = Icons.Default.Image,
             title = "Fill from image",
             subtitle = "Add details from receipts",
             checked = settings.fillFromImageByDefault,
             onCheckedChange = { settings.updateFillFromImageByDefault(it) }
         )
+        if (DebugMode.on) {
+            HorizontalDivider()
+            SwitchRow(
+                icon = Icons.Default.Image,
+                title = "DEBUG · Review on image",
+                subtitle = "After a scan, tap the words on the photo to mark title, amount, date... before the form opens",
+                checked = settings.reviewOnImage,
+                onCheckedChange = { settings.updateReviewOnImage(it) }
+            )
+            HorizontalDivider()
+            SwitchRow(
+                icon = Icons.Default.AutoAwesome,
+                title = "DEBUG · Run the model",
+                subtitle = "Also reads each scan and voice entry with the on-device model, to compare with the normal parsers",
+                checked = settings.smartExtraction,
+                onCheckedChange = { settings.updateSmartExtraction(it) }
+            )
+            HorizontalDivider()
+            SwitchRow(
+                icon = Icons.Default.AutoAwesome,
+                title = "DEBUG · Fill form with model",
+                subtitle = "Off: the form gets the normal reading (the debug card can still fill either)",
+                checked = settings.fillFormWithModel,
+                onCheckedChange = { settings.updateFillFormWithModel(it) }
+            )
+        }
     }
 
     // ---- Voice entry

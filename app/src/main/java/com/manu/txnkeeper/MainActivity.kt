@@ -15,6 +15,8 @@ import androidx.activity.compose.LocalActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterExitState
@@ -109,6 +111,8 @@ class MainActivity : ComponentActivity() {
         AdFreePass.init(this)
         // The voice model downloads by itself; does nothing if it is already on the phone
         VoiceModelDownloader.start(this)
+        // Debug builds only: on-device reading model, compared with the normal parsers (does nothing in release)
+        SmartExtractor.init(this, settings.smartExtraction, settings.fillFormWithModel)
         setContent {
             // Light / dark comes from Settings; "System default" follows the phone
             val darkTheme = when (settings.themeMode) {
@@ -388,10 +392,9 @@ fun TxnkeeperApp(
     // This listens with snapshotFlow instead of keying the effect on ocr.outcome: clearing the outcome
     // below used to restart the effect and cancel it in the middle of the duplicate check, so
     // sometimes nothing was shown at all (no form, no message).
-    LaunchedEffect(Unit) {
-        snapshotFlow { ocr.outcome }.collect { outcome ->
-            if (outcome == null) return@collect
-            ocr.outcome = null
+    // Debug builds only: a scan waits here while "Review on image" is open
+    var reviewing by remember { mutableStateOf<OcrOutcome?>(null) }
+    suspend fun handleOutcome(outcome: OcrOutcome) {
             when {
                 outcome.text.isBlank() -> {
                     dropScanImage()
@@ -445,6 +448,16 @@ fun TxnkeeperApp(
                     showAdd = true
                 }
             }
+    }
+    LaunchedEffect(Unit) {
+        snapshotFlow { ocr.outcome }.collect { outcome ->
+            if (outcome == null) return@collect
+            ocr.outcome = null
+            if (DebugMode.on && settings.reviewOnImage && outcome.review != null && outcome.text.isNotBlank()) {
+                reviewing = outcome
+            } else {
+                handleOutcome(outcome)
+            }
         }
     }
 
@@ -468,11 +481,51 @@ fun TxnkeeperApp(
     // Last photo taken in the app; use this later to attach a photo to a transaction
     var lastPhotoUri by rememberSaveable { mutableStateOf<Uri?>(null) }
 
+    // The phone's own camera app (steadier: its autofocus and stabilisation are tuned for the phone).
+    // The photo goes into a file in the cache "shared" folder, which the FileProvider may hand to it.
+    var systemShotPath by rememberSaveable { mutableStateOf<String?>(null) }
+    val takeSystemPhoto = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { ok ->
+        val path = systemShotPath
+        systemShotPath = null
+        if (path != null) {
+            val file = java.io.File(path)
+            if (ok && file.length() > 0) startScan(Uri.fromFile(file)) else file.delete()
+        }
+    }
+
+    fun launchSystemCamera() {
+        val dir = java.io.File(context.cacheDir, "shared").apply { mkdirs() }
+        // Photos from earlier scans (an hour or older) are no longer needed
+        dir.listFiles { f -> f.name.startsWith("scan_") && System.currentTimeMillis() - f.lastModified() > 3_600_000L }
+            ?.forEach { it.delete() }
+        val file = java.io.File(dir, "scan_${System.currentTimeMillis()}.jpg")
+        systemShotPath = file.path
+        try {
+            takeSystemPhoto.launch(androidx.core.content.FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file))
+        } catch (e: Exception) {
+            systemShotPath = null
+            showCamera = true   // no camera app answered: use the in-app camera
+        }
+    }
+
+    // The app lists the camera permission, so Android refuses to start the camera app until it is granted
+    val askCameraPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) launchSystemCamera() else showCamera = true   // the in-app screen explains the missing permission
+    }
+
     fun openCamera() {
         tourTargets.tried(TourTarget.SCAN)
         dockFocus = DOCK_CAMERA
         focusManager.clearFocus()
-        showCamera = true
+        if (!settings.useSystemCamera) {
+            showCamera = true
+        } else if (androidx.core.content.ContextCompat.checkSelfPermission(context, android.Manifest.permission.CAMERA) ==
+            android.content.pm.PackageManager.PERMISSION_GRANTED
+        ) {
+            launchSystemCamera()
+        } else {
+            askCameraPermission.launch(android.Manifest.permission.CAMERA)
+        }
     }
 
     fun openVoice() {
@@ -560,9 +613,9 @@ fun TxnkeeperApp(
     }
 
     // After new transactions were saved from the Add page.
-    // During the tutorial there is only the short message.
+    // During the tutorial, or when "Saved screen" is switched off in Settings, there is only the short message.
     fun showSavedScreen(saved: List<JustSaved>) {
-        if (settings.tourPending) {
+        if (settings.tourPending || !settings.showSavedScreen) {
             snackbarMessage = if (saved.size == 1) "Transaction saved" else "${saved.size} transactions saved"
             return
         }
@@ -822,7 +875,7 @@ fun TxnkeeperApp(
                                     }
                                 ) return@launch
                                 if (entities.isNotEmpty()) withContext(Dispatchers.IO) { ActivityLog.recordEntry(context) }
-                                DebugDataLog.markSavedAll(entities)   // debug builds only
+                                DebugDataLog.markSavedAll(entities) { id -> accounts.firstOrNull { it.id == id }?.currency }   // debug builds only
                                 val account = form.accountId
                                 form.reset()
                                 form.accountId = account
@@ -848,7 +901,7 @@ fun TxnkeeperApp(
                                 if (!safeWrite(context, "save the transaction") { dao.insertWithTags(entity, tagIds, items) }) return@launch
                                 if (unusedImage != null) ReceiptStore.delete(context, unusedImage)
                                 withContext(Dispatchers.IO) { ActivityLog.recordEntry(context) }
-                                DebugDataLog.markSaved(entity, debugEntry)
+                                DebugDataLog.markSaved(entity, debugEntry, accounts.firstOrNull { it.id == entity.accountId }?.currency)
                                 val justSaved = JustSaved(entity, tagIds, items.map { it.name })
                                 if (stay) {
                                     // Save & next goes straight on to the next entry
@@ -867,6 +920,21 @@ fun TxnkeeperApp(
                                     showSavedScreen(all)
                                 }
                             }
+                        }
+                    )
+                }
+
+                // ---------------- Debug builds only: the scanned photo with tappable words, before the form
+                reviewing?.let { o ->
+                    ReviewScreen(
+                        outcome = o,
+                        onCancel = {
+                            reviewing = null
+                            dropScanImage()
+                        },
+                        onNext = { parsed ->
+                            reviewing = null
+                            scope.launch { handleOutcome(OcrOutcome(o.text, parsed, o.suggestions)) }
                         }
                     )
                 }

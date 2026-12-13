@@ -1,0 +1,29 @@
+3181)012
+IKANO HANDEL SDN BHD
+（1074617K）
+IKEA Cheras
+No 2A Jalan Cochrane
+Taman Maluri
+55100KUALA LUMPUR
+GST NO.: 00115154944
+TAX INOICE
+
+slip:0000000111000395667
+Date: 23/12/17
+Time: 7:13
+Trans: 411395668 Staff: 95651
+Description Amount TX
+910347623 Almond Cak 22.50 SR
+999900245 IKEA Retai 36.00SR
+559937000 TKEA Drink 1.00SR
+999900701 Dark Chocolate 70%U
+2pc46.90 13,80 SR
+Totai RM Including GST 6X 73.30
+Rounding Adj. 0.00
+Total Rouided 73.30
+Cash -73.30
+GST SR 0% 73.30 4.15/
+Amt.ExcI.GST 69.15
+No. of Items 5
+73.30
+Thank you. Please come again.

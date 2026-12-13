@@ -32,3 +32,15 @@
 # ---- Home screen widgets (Glance draws them through WorkManager) ----
 # WorkManager creates these by reflection. Without the constructor, widgets stay on the loading circle.
 -keep class * extends androidx.work.InputMerger { <init>(); }
+
+# ---- On-device reading model (Rust + ONNX through UniFFI and JNA) ----
+# JNA finds its native glue and the bindings' callback/struct classes by reflection and name.
+-keep class com.sun.jna.** { *; }
+-keep class * implements com.sun.jna.** { *; }
+-keep class uniffi.** { *; }
+-dontwarn com.sun.jna.**
+-dontwarn java.awt.**
+
+# ---- ONNX Runtime (PaddleOCR comparison) ----
+-keep class ai.onnxruntime.** { *; }
+-dontwarn ai.onnxruntime.**

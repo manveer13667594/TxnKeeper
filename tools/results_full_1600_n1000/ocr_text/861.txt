@@ -1,0 +1,23 @@
+006140
+TAX INVOICE
+BHPetrol Permas Jaya2
+LOT PTD 101051
+Jalan Permas 10/10
+81750 Masai, Johor
+Esjay Fuel Enterprise
+CO. REG.NO:00101128-T
+GST REG.NO:00153533
+3006-20180ahe465 Invoice NO: 1-642195
+Prepay Chit Nber12091
+Item U\Price Qnty Amount
+Inf RON95 P3 2.200 22.73 50.00R
+TOTAL SALES RM 50.00
+ROUNDING ADJ RM 0.00
+TOTALAMOUNT PAYABLE
+RM 50.00
+CASH RM 50.00
+Prepay Deposit RM 50.00
+Prepay Refund RM 0.00
+GST SUMMARY Amount RM Tax RM
+e)4 R:Relief* 50.00 0.00
+Thank ee322

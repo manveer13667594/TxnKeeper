@@ -1,0 +1,31 @@
+0）
+SWEET FOREST CAFE
+NO21,JLN BUNGA KANTAN
+TAMAN P.RAMLEE SETAPAK
+53000 KUALA LUMPUR.
+(GST Reg.No : 000465809408)
+Tax Invoice
+Table 15
+INV No.: 593101 Pax(s): 2
+Date :14-02-201813:02:42
+Cashier: SIM JTAN WAI
+Descript ion Qty U.price Total TAX
+Smoked Duck Spaghetti
+1x 12.50 12.50 SR
+Hot Green Tea
+1x 3.00 3.00 SR
+Coffee(H)
+1x 4.90 4.90 SR
+Rendang Chicken Rice
+1x 9.90 9.90 SR
+Total OTY: 4
+Total (Excluding GST): 28.58
+GST payable (6%): 1.72
+Total (Inclusive of GST): 30.30
+TOTAL: 30.30
+Closed: 001 14-02-2018 13:50:58
+Server: SIM JIAN WAI
+CASH : 14/2118 50.00
+CHANGE: 30.30 19.70
+GST Summary Amount(RM) Tax(RM)
+SR (6%) 28.58 1.72/

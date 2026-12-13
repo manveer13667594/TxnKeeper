@@ -1,0 +1,27 @@
+A03052
+UNIHAKKA INTERNATIONAL SDN BHD
+13Mar201818:35
+(867388-U)
+12,JalanTampoi7/4,awasanPerindustrin
+Tampoi.81200 Johor Bahru,Johor
+TAXINVOICE
+Invoice:OR18031302170441
+ltem aty Total
+SR I00100000035-1Meat+3Vege
+S7.10 1 S7.10
+SR10010000015-Vegetable
+$1.10 1 $1.10
+Total Amount: S8.20
+GST @6%: $0.46
+NettTotal: $8.20
+Paymeni Mode Amount
+CASH $8.20
+Change SO.00
+GST Summary Amunt$ Tax{$}
+SR=GST@6% 774 046
+GSTREG#000656195584
+BAR WANG RICEQPERMAS JAYA
+(PriceInclusive OIGST)
+Thank Yau& Come Again!
+Llke and Follow Us on Facebcok!
+Facebook.com/BarWangRice

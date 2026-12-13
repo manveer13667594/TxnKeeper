@@ -1,0 +1,27 @@
+A03018
+UNIHAKKA INTERNATIONALSDN BHD
+05Mar201818:24
+(867388-U)
+12. Jalan Tampoi 7/4,Kawasan Perindustrian
+Tampoi81200JohorBahru,Jhor
+TAXINVOICE
+Invoice#:OR18030502160349
+Item Qty Total
+SR1000000-4Ve
+$5.50 1 $5.50
+SR10010000006- Pork
+$2.70 $2.70
+Total Amount: $8.20
+GST @6%: $0.46
+Net Total: $8.20
+Payment Mode Amount
+CASH $8.20
+Change $0.00
+GST Summary Arnount() Tax{$)
+SR =GST@8% 774 0.46
+GSTREG#000656195584
+BAR WANG RICE@PERMAS JAYA
+(Price Inclusive OI GST)
+Thank You & Come Again!
+Like and Follow Us on Facebook
+Facebook.comBarWangRice

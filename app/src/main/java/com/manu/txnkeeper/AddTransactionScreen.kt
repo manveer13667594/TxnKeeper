@@ -433,8 +433,12 @@ class TxnFormState {
         parsed.amount?.let { amount = formatAmount(it) }
         parsed.type?.let { type = it }
         parsed.paymentMethod?.let { payment = it }
-        // The receipt's day, with the current time of day
-        parsed.dateMillis?.let { dateTime = onDayAtTimeOf(it, System.currentTimeMillis()) }
+        // The receipt's day, with the receipt's clock time when the model read one, else the current time of day
+        parsed.dateMillis?.let {
+            val now = System.currentTimeMillis()
+            val timeSource = parsed.timeOfDayMs?.let { ms -> startOfDay(now) + ms } ?: now
+            dateTime = onDayAtTimeOf(it, timeSource)
+        }
         parsed.description?.let { description = it }
         // The account is picked by the Add page, which knows the accounts
         parsed.currency?.let { pendingCurrency = it }
@@ -1071,7 +1075,7 @@ fun AddTransactionScreen(
 
                     // Debug builds only: what the scan or voice found and where it went (nothing in release).
                     // Down here, so they appearing never pushes the form around.
-                    DebugInsightsCard()
+                    DebugInsightsCard(onFill = { form.fill(it, "Filled from the debug card. Check the form, then save.") })
                     if (DebugMode.on) GoogleLiveCard()
 
                     // Room at the bottom so the floating buttons never cover the Save button

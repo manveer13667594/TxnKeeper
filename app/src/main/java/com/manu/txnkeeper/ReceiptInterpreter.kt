@@ -23,7 +23,8 @@ object ReceiptInterpreter {
         paymentMethod = base.paymentMethod ?: extra.paymentMethod,
         dateMillis = base.dateMillis ?: extra.dateMillis,
         description = base.description ?: extra.description,
-        currency = base.currency ?: extra.currency
+        currency = base.currency ?: extra.currency,
+        timeOfDayMs = base.timeOfDayMs ?: extra.timeOfDayMs
     )
 
     /** The row reading's amount must beat the first one's evidence by this much to replace it (a tie keeps the first). */

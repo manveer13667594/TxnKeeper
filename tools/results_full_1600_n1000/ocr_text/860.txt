@@ -1,0 +1,33 @@
+MRT
+uparatad by
+rapidkL
+TAX INVOICE
+RAPIDRAIL SLIBHD
+No.1 JALAN PJU1AV46,
+OFF JALAN LAPANGAN TERBANG SUBANG
+PETALING JAYA SELANGOR 47301
+GST Reg.No:001345261568
+OTP Sale receipt
+TSC:22MG00SUBS--11002
+AgentID:114500
+SHIFTID:38599
+Transaction:89
+Date:18/06/201808:18.00
+Description Quantity Amount Tax
+(RM) code
+Media nb 3097352783
+Balance before RM1.90
+Balance after RM31.40
+TNG Reioad RM 30 1 RM29.50 ES
+Reload Fee 1 RM0.50 SR
+Total RM30.00
+Rounding RM0.00
+Inctuding GST RM0.00
+GST Summary Amount GST
+SR=GST 0.00%: RM0.50 RM0.00
+ES=GST0.00% RM29.50 RM0.00
+Payment node Amunt
+Cash RM30.00
+太大文点 Please retain receipt for reference 太区太
+JK
+Date printed 18/06/2018 08:18:01

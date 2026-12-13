@@ -1,0 +1,6 @@
+Crops scored: 500
+Exact match: 193/500 (38.6%), ignoring case: 56.6%
+Character error rate: 33.22%, ignoring case: 8.38%
+Crops with digits: exact 142/271 (52.4%)
+Total/amount/currency crops: exact 13/66 (19.7%)
+Average time per crop: 15.6 ms (laptop CPU, not a phone)
