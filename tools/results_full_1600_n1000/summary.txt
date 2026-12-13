@@ -1,8 +1,0 @@
-Receipts: 967   detector longest side: 1600
-Total found exactly: 938/967 (97.0%)   (total seen only with the decimal point lost: 3)
-Date found exactly: 933/967 (96.5%)
-Company found (85% similar or better): 885/967 (91.5%)
-Address found (80% similar or better): 925/967 (95.7%)
-Detector covered the date boxes: 809/967 (83.7%)
-Detector covered the total boxes: 140/1511 (9.3%)
-Average time per receipt: detect 556 ms, read 1237 ms (laptop CPU)
