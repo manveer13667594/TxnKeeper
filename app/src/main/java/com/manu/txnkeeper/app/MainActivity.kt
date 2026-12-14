@@ -336,6 +336,9 @@ fun TxnkeeperApp(
     var peek by remember { mutableStateOf(0f) }
     // true while a finished swipe hands over to the real page, which then opens without its own animation
     var instantOpen by remember { mutableStateOf(false) }
+    // true when the phone's camera was opened by a swipe: the swipe page (it looks like a camera) stays on
+    // screen until the phone's camera is up and again until it comes back, so nothing flashes in between
+    var cameraFromSwipe by remember { mutableStateOf(false) }
     // Where the + button is, so the list can keep its ads out from under it
     var fabBounds by remember { mutableStateOf<Rect?>(null) }
     // true while transactions are selected in the list: the + button and the swipe shortcuts step aside
@@ -395,59 +398,59 @@ fun TxnkeeperApp(
     // Debug builds only: a scan waits here while "Review on image" is open
     var reviewing by remember { mutableStateOf<OcrOutcome?>(null) }
     suspend fun handleOutcome(outcome: OcrOutcome) {
-            when {
-                outcome.text.isBlank() -> {
-                    dropScanImage()
-                    Toast.makeText(context, "No text found in this image.", Toast.LENGTH_SHORT).show()
-                }
-
-                outcome.parsed.isEmpty && outcome.suggestions.isEmpty() -> {
-                    dropScanImage()
-                    Toast.makeText(context, "Text detected, but no transaction details found.", Toast.LENGTH_LONG).show()
-                }
-
-                else -> {
-                    var message = if (outcome.parsed.isEmpty) {
-                        "Couldn't tell what this is. Tap a suggestion or type a title."
-                    } else {
-                        "Data detected: ${ocrDetectedLine(outcome.parsed, Currencies.clean(accounts.firstOrNull { it.id == (if (form.isBlank) startingAccountId() else form.accountId) }?.currency))}. Check the form, then save."
-                    }
-                    // Warn before saving if the same reference number is already in the list
-                    val ref = outcome.parsed.description?.removePrefix("Ref: ")?.trim()
-                    if (!ref.isNullOrEmpty()) {
-                        dao.findByReference(ref)?.let { d ->
-                            message += "\n\nPossible duplicate: you already saved \"${d.title}\" " +
-                                    "(${formatMoney(d.amountPaise, Currencies.clean(accounts.firstOrNull { it.id == d.accountId }?.currency))}, ${formatDateLong(d.dateTime)}) " +
-                                    "with the same reference number."
-                        }
-                    }
-                    // A blank form starts from your defaults; the scan then fills what it found
-                    if (form.isBlank) {
-                        form.useDefaults()
-                        form.accountId = startingAccountId()
-                    }
-                    // The photo goes along with the form; "Include image" starts as set in Settings
-                    val pending = scanImage
-                    scanImage = null
-                    val savedImage = pending?.await()
-                    if (savedImage != null) {
-                        val old = form.imageFile
-                        form.imageFile = savedImage
-                        form.includeImage = settings.includeImageByDefault
-                        if (old != null) ReceiptStore.delete(context, old)
-                    }
-                    // "Fill from image" starts as set in Settings; when off, the image is only attached
-                    form.scanned = outcome.parsed
-                    form.fillFromImage = settings.fillFromImageByDefault
-                    if (form.fillFromImage) {
-                        form.fill(outcome.parsed, message = message)
-                        form.titleSuggestions = outcome.suggestions
-                    } else {
-                        form.notice = "Image attached. Tick “Fill from image” to read it into the form."
-                    }
-                    showAdd = true
-                }
+        when {
+            outcome.text.isBlank() -> {
+                dropScanImage()
+                Toast.makeText(context, "No text found in this image.", Toast.LENGTH_SHORT).show()
             }
+
+            outcome.parsed.isEmpty && outcome.suggestions.isEmpty() -> {
+                dropScanImage()
+                Toast.makeText(context, "Text detected, but no transaction details found.", Toast.LENGTH_LONG).show()
+            }
+
+            else -> {
+                var message = if (outcome.parsed.isEmpty) {
+                    "Couldn't tell what this is. Tap a suggestion or type a title."
+                } else {
+                    "Data detected: ${ocrDetectedLine(outcome.parsed, Currencies.clean(accounts.firstOrNull { it.id == (if (form.isBlank) startingAccountId() else form.accountId) }?.currency))}. Check the form, then save."
+                }
+                // Warn before saving if the same reference number is already in the list
+                val ref = outcome.parsed.description?.removePrefix("Ref: ")?.trim()
+                if (!ref.isNullOrEmpty()) {
+                    dao.findByReference(ref)?.let { d ->
+                        message += "\n\nPossible duplicate: you already saved \"${d.title}\" " +
+                                "(${formatMoney(d.amountPaise, Currencies.clean(accounts.firstOrNull { it.id == d.accountId }?.currency))}, ${formatDateLong(d.dateTime)}) " +
+                                "with the same reference number."
+                    }
+                }
+                // A blank form starts from your defaults; the scan then fills what it found
+                if (form.isBlank) {
+                    form.useDefaults()
+                    form.accountId = startingAccountId()
+                }
+                // The photo goes along with the form; "Include image" starts as set in Settings
+                val pending = scanImage
+                scanImage = null
+                val savedImage = pending?.await()
+                if (savedImage != null) {
+                    val old = form.imageFile
+                    form.imageFile = savedImage
+                    form.includeImage = settings.includeImageByDefault
+                    if (old != null) ReceiptStore.delete(context, old)
+                }
+                // "Fill from image" starts as set in Settings; when off, the image is only attached
+                form.scanned = outcome.parsed
+                form.fillFromImage = settings.fillFromImageByDefault
+                if (form.fillFromImage) {
+                    form.fill(outcome.parsed, message = message)
+                    form.titleSuggestions = outcome.suggestions
+                } else {
+                    form.notice = "Image attached. Tick “Fill from image” to read it into the form."
+                }
+                showAdd = true
+            }
+        }
     }
     LaunchedEffect(Unit) {
         snapshotFlow { ocr.outcome }.collect { outcome ->
@@ -487,6 +490,12 @@ fun TxnkeeperApp(
     val takeSystemPhoto = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { ok ->
         val path = systemShotPath
         systemShotPath = null
+        // Back from the phone's camera, photo taken or not: the + is in focus again. (When a photo was
+        // taken the Add page opens next and does the same once it closes.) Without this the bubble
+        // stayed on the camera button after cancelling, because no screen of ours had opened or closed.
+        dockFocus = DOCK_ADD
+        peek = 0f
+        cameraFromSwipe = false
         if (path != null) {
             val file = java.io.File(path)
             if (ok && file.length() > 0) startScan(Uri.fromFile(file)) else file.delete()
@@ -501,16 +510,35 @@ fun TxnkeeperApp(
         val file = java.io.File(dir, "scan_${System.currentTimeMillis()}.jpg")
         systemShotPath = file.path
         try {
-            takeSystemPhoto.launch(androidx.core.content.FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file))
+            // The phone's camera slides in from the left, like our own camera does (res/anim/camera_*)
+            // After a swipe the swipe page already shows the camera, so the phone's camera just fades in over it.
+            val slideFromLeft = if (cameraFromSwipe) {
+                androidx.core.app.ActivityOptionsCompat.makeCustomAnimation(context, android.R.anim.fade_in, android.R.anim.fade_out)
+            } else {
+                androidx.core.app.ActivityOptionsCompat.makeCustomAnimation(
+                    context, R.anim.camera_enter_from_left, R.anim.camera_exit_to_right
+                )
+            }
+            takeSystemPhoto.launch(
+                androidx.core.content.FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file),
+                slideFromLeft
+            )
         } catch (e: Exception) {
             systemShotPath = null
+            dockFocus = DOCK_ADD
+            peek = 0f
+            cameraFromSwipe = false
             showCamera = true   // no camera app answered: use the in-app camera
         }
     }
 
     // The app lists the camera permission, so Android refuses to start the camera app until it is granted
     val askCameraPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        if (granted) launchSystemCamera() else showCamera = true   // the in-app screen explains the missing permission
+        if (granted) launchSystemCamera() else {
+            peek = 0f
+            cameraFromSwipe = false
+            showCamera = true   // the in-app screen explains the missing permission
+        }
     }
 
     fun openCamera() {
@@ -727,9 +755,14 @@ fun TxnkeeperApp(
                                         }
                                         if (direction != 0) {
                                             instantOpen = true
+                                            // The phone's camera takes a moment to appear: keep the swipe page up until it does
+                                            // (it is cleared when the camera comes back, or at once if it could not start)
+                                            val holdForPhoneCamera = direction > 0 && settings.useSystemCamera
+                                            cameraFromSwipe = holdForPhoneCamera
                                             if (direction > 0) openCamera() else openVoice()
                                             kotlinx.coroutines.delay(90)
                                             instantOpen = false
+                                            if (holdForPhoneCamera && cameraFromSwipe) return@launch
                                         }
                                         peek = 0f
                                     }
@@ -1062,7 +1095,7 @@ fun TxnkeeperApp(
                 // goes left to right) and leaves the same way. The camera itself starts only once the
                 // slide has finished, so starting it never makes the animation stutter.
                 // The page following the finger during a swipe (the real page replaces it when the swipe ends)
-                SwipePeekPanel(peek, showTips = settings.voiceTips)
+                SwipePeekPanel(peek, showTips = settings.voiceTips, blankCamera = settings.useSystemCamera)
 
                 ScreenTransition(
                     visible = showCamera,

@@ -55,10 +55,11 @@ fun Modifier.swipePeek(
  * What shows under the finger while a swipe from the home screen is in progress: the page it opens
  * (the camera from the left, voice entry from the right), sliding in with the finger. It is the real
  * screen, only switched off (no camera, no microphone), so nothing changes when the swipe finishes
- * and the working page takes over.
+ * and the working page takes over. With [blankCamera] (the phone's camera is in use) the camera side is
+ * a plain black page instead.
  */
 @Composable
-fun SwipePeekPanel(peek: Float, showTips: Boolean) {
+fun SwipePeekPanel(peek: Float, showTips: Boolean, blankCamera: Boolean = false) {
     if (peek == 0f) return
     val camera = peek > 0f
     // A shade over the home screen that deepens as the page arrives
@@ -74,7 +75,10 @@ fun SwipePeekPanel(peek: Float, showTips: Boolean) {
                 translationX = if (camera) -size.width + peek * size.width else size.width + peek * size.width
             }
     ) {
-        PeekPage(camera = camera, showTips = showTips)
+        // When the phone's own camera is used there is no in-app camera to preview: a plain black page
+        // stands in for it, so nothing that looks like our camera appears and then changes into theirs.
+        if (camera && blankCamera) Box(Modifier.fillMaxSize().background(Color.Black))
+        else PeekPage(camera = camera, showTips = showTips)
     }
 }
 
