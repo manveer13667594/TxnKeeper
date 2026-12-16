@@ -38,9 +38,7 @@ class DebugReport(
     /** What the parser put in the form fields (one per spoken entry; one for a scan). */
     val entries: List<ParsedTransaction>,
     /** Extra lines: object labels and scores, the product-name guess, title suggestions, timing ... */
-    val notes: List<String>,
-    /** The normal reading next to the on-device model's reading, when the model ran. */
-    val comparison: SmartComparison? = null
+    val notes: List<String>
 )
 
 object DebugInsights {
@@ -66,18 +64,8 @@ object DebugInsights {
     /** Adds a line to the card's "Other" notes and to the latest log rows (used by the voice comparison, which finishes a bit later). */
     fun addNote(line: String) {
         if (!DebugMode.on) return
-        report = report?.let { DebugReport(it.source, it.rawText, it.entries, it.notes + line, it.comparison) }
+        report = report?.let { DebugReport(it.source, it.rawText, it.entries, it.notes + line) }
         DebugDataLog.appendNote(line)
-    }
-
-    /** Adds the normal-vs-model comparison to the latest report (and its timing line to the log). */
-    fun attachComparison(cmp: SmartComparison) {
-        if (!DebugMode.on) return
-        report = report?.let { DebugReport(it.source, it.rawText, it.entries, it.notes, cmp) }
-        DebugDataLog.attachModel(
-            cmp.model?.toFieldMap(), cmp.kit?.toFieldMap(), cmp.rulesMs, cmp.modelMs, cmp.kitMs,
-            if (SmartExtractor.fillWithModel && cmp.model != null) "model" else "normal"
-        )
     }
 
     fun clear() {
@@ -127,8 +115,8 @@ class OcrCompare(
 
 private fun ms(v: Double?): String = if (v == null) "n/a" else "%.1f ms".format(v)
 
-internal class CompareRow(val field: String, val normal: String?, val model: String?, val kit: String? = null) {
-    val differs: Boolean get() = listOfNotNull(normal, model, kit).map { it.lowercase() }.distinct().size > 1
+internal class CompareRow(val field: String, val google: String?, val paddle: String?) {
+    val differs: Boolean get() = listOfNotNull(google, paddle).map { it.lowercase() }.distinct().size > 1
 }
 
 private fun dayText(millis: Long?): String? = millis?.let {
@@ -137,20 +125,20 @@ private fun dayText(millis: Long?): String? = millis?.let {
 
 private fun clockText(ms: Long?): String? = ms?.let { "%02d:%02d".format(it / 3_600_000L, it / 60_000L % 60) }
 
-/** Field by field: what the normal parsers found and what the model found. */
-internal fun compareRows(normal: ParsedTransaction, model: ParsedTransaction, kit: ParsedTransaction = ParsedTransaction()): List<CompareRow> = listOf(
-    CompareRow("Title", normal.title, model.title, kit.title),
-    CompareRow("Amount", normal.amount?.let { money(it) }, model.amount?.let { money(it) }, kit.amount?.let { money(it) }),
-    CompareRow("Payment", normal.paymentMethod, model.paymentMethod, kit.paymentMethod),
-    CompareRow("Date", dayText(normal.dateMillis), dayText(model.dateMillis), dayText(kit.dateMillis)),
-    CompareRow("Time", clockText(normal.timeOfDayMs), clockText(model.timeOfDayMs), clockText(kit.timeOfDayMs)),
-    CompareRow("Currency", currencyText(normal), currencyText(model), currencyText(kit)),
-    CompareRow("Account/ref", normal.description, model.description, kit.description)
+/** Field by field: what the parsers make of each engine's text. */
+internal fun compareRows(google: ParsedTransaction, paddle: ParsedTransaction): List<CompareRow> = listOf(
+    CompareRow("Title", google.title, paddle.title),
+    CompareRow("Amount", google.amount?.let { money(it) }, paddle.amount?.let { money(it) }),
+    CompareRow("Payment", google.paymentMethod, paddle.paymentMethod),
+    CompareRow("Date", dayText(google.dateMillis), dayText(paddle.dateMillis)),
+    CompareRow("Time", clockText(google.timeOfDayMs), clockText(paddle.timeOfDayMs)),
+    CompareRow("Currency", currencyText(google), currencyText(paddle)),
+    CompareRow("Account/ref", google.description, paddle.description)
 )
 
 /** Debug-only card for the top of the Add screen. Draws nothing in release builds or with no report. */
 @Composable
-fun DebugInsightsCard(modifier: Modifier = Modifier, onFill: ((ParsedTransaction) -> Unit)? = null) {
+fun DebugInsightsCard(modifier: Modifier = Modifier) {
     if (!DebugMode.on) return
     val context = androidx.compose.ui.platform.LocalContext.current
     var logOpen by remember { mutableStateOf(false) }
@@ -250,60 +238,14 @@ fun DebugInsightsCard(modifier: Modifier = Modifier, onFill: ((ParsedTransaction
                                     color = if (r.differs) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
                                     modifier = Modifier.weight(0.9f)
                                 )
-                                Text("google: ${r.normal ?: "-"}", style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace, modifier = Modifier.weight(1.3f))
-                                Text("paddle: ${r.model ?: "-"}", style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace, modifier = Modifier.weight(1.3f))
+                                Text("google: ${r.google ?: "-"}", style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace, modifier = Modifier.weight(1.3f))
+                                Text("paddle: ${r.paddle ?: "-"}", style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace, modifier = Modifier.weight(1.3f))
                             }
                         }
                         Text("Google text", style = MaterialTheme.typography.labelSmall)
                         Text(oc.googleText.take(700), style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace)
                         Text("Paddle text", style = MaterialTheme.typography.labelSmall)
                         Text(p.text.take(700), style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace)
-                    }
-                }
-                report.comparison?.let { cmp ->
-                    Text("Normal vs model", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
-                    Text(
-                        "Normal ${ms(cmp.rulesMs)} · Rust model ${ms(cmp.modelMs)} · ML Kit ${ms(cmp.kitMs)}" + (cmp.note?.let { "\n$it" } ?: ""),
-                        style = MaterialTheme.typography.bodySmall,
-                        fontFamily = FontFamily.Monospace
-                    )
-                    if (cmp.model != null || cmp.kit != null) {
-                        compareRows(cmp.rules, cmp.model ?: ParsedTransaction(), cmp.kit ?: ParsedTransaction()).forEach { r ->
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Text(
-                                    (if (r.differs) "≠ " else "  ") + r.field,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = if (r.differs) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
-                                    modifier = Modifier.weight(0.9f)
-                                )
-                                Text(
-                                    "normal: ${r.normal ?: "-"}",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    fontFamily = FontFamily.Monospace,
-                                    modifier = Modifier.weight(1.3f)
-                                )
-                                Text(
-                                    "rust: ${r.model ?: "-"}",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    fontFamily = FontFamily.Monospace,
-                                    modifier = Modifier.weight(1.3f)
-                                )
-                                Text(
-                                    "kit: ${r.kit ?: "-"}",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    fontFamily = FontFamily.Monospace,
-                                    modifier = Modifier.weight(1.3f)
-                                )
-                            }
-                        }
-                        if (onFill != null) {
-                            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                TextButton(onClick = { DebugDataLog.setFilledWith("normal"); onFill(cmp.rules) }) { Text("Fill normal") }
-                                cmp.model?.let { m -> TextButton(onClick = { DebugDataLog.setFilledWith("rust model only"); onFill(m) }) { Text("Fill rust") } }
-                                cmp.kit?.let { k -> TextButton(onClick = { DebugDataLog.setFilledWith("ml kit + normal"); onFill(SmartMerge.merge(cmp.rules, k)) }) { Text("Fill kit") } }
-                                if (cmp.model != null) TextButton(onClick = { DebugDataLog.setFilledWith("rust model + normal"); onFill(cmp.merged) }) { Text("Fill merged") }
-                            }
-                        }
                     }
                 }
                 if (report.notes.isNotEmpty()) {

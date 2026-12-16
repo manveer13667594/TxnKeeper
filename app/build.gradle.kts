@@ -72,8 +72,8 @@ android {
         applicationId = "com.manu.txnkeeper"
         minSdk = 29
         targetSdk = 36
-        versionCode = 3
-        versionName = "1.1.0"
+        versionCode = 4
+        versionName = "1.2.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -100,6 +100,8 @@ android {
         sourceCompatibility = JavaVersion.VERSION_11
         targetCompatibility = JavaVersion.VERSION_11
     }
+    // The PaddleOCR models are not in the app: Google Play delivers them when "Better accuracy" is first used
+    assetPacks += listOf(":ppocr_pack")
     buildFeatures {
         compose = true
         buildConfig = true   // lets debug-only code check BuildConfig.DEBUG
@@ -122,6 +124,8 @@ dependencies {
     // Tells the Profile page when a newer version is on Google Play, and starts the update
     implementation("com.google.android.play:app-update:2.1.0")
     implementation("com.google.android.play:review:2.0.2")
+    // Downloads the PaddleOCR models (the "ppocr_pack" asset pack) from Google Play
+    implementation("com.google.android.play:asset-delivery:2.3.0")
 //    implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.compose.material3)
@@ -142,8 +146,6 @@ dependencies {
     implementation("com.google.mlkit:text-recognition:16.0.1")
     // Names the main object in a photo (notebook, bottle ...) when the receipt text gives no title
     implementation("com.google.mlkit:image-labeling:17.0.9")
-    // Google Entity Extraction: finds money and dates in text, with their positions (debug comparison; English model downloads once)
-    implementation("com.google.mlkit:entity-extraction:16.0.0-beta6")
     implementation("com.github.manveer13667594:ManuDesignSystem:v1.0.7")
     // Plays the speaking animation (res/raw/voice_speaking.riv) on the voice screen
     implementation("app.rive:rive-android:10.4.5")
@@ -162,9 +164,7 @@ dependencies {
     implementation("androidx.glance:glance-material3:1.1.1")
     ksp("androidx.room:room-compiler:2.8.5")
     implementation(project(":whisperkit"))
-    // JNA: the bridge the Rust reading model's Kotlin bindings (uniffi.tx_extractor) use to call libtx_extractor.so
-    implementation("net.java.dev.jna:jna:5.17.0@aar")
-    // ONNX Runtime for Android: runs the PaddleOCR PP-OCRv5 comparison models (debug builds only use it)
+    // ONNX Runtime for Android: runs the PaddleOCR models (the "Accurate scanning" setting)
     implementation("com.microsoft.onnxruntime:onnxruntime-android:1.22.0")
     implementation("androidx.compose.material:material-icons-extended:1.7.8")
     // Line chart for the stats screen (View-based, shown inside Compose with AndroidView)

@@ -8,7 +8,8 @@ Privacy policy: https://txnkeeper.github.io/txnkeeper-privacy/
 
 ## ✨ Key Features
 
-- **📸 Receipt scanning**: take a photo or pick an image (or share one into the app from your gallery or a payment app). Text is read on the device with **Google ML Kit** and **CameraX**, then amount, date, time, type and title are filled in for you.
+- **📸 Receipt scanning**: take a photo or pick an image (or share one into the app from your gallery or a payment app). Text is read on the device, then amount, date, time, type and title are filled in for you.
+  **Settings → App preferences → Better accuracy** picks the reader: on = more accurate but a little slower, off (the default) = faster. The accurate reader's models (about 31 MB) are a Play asset pack, `ppocr_pack/src/main/assets/ppocr/`, downloaded the first time it is used.
   Besides payment screenshots and bank SMS it now reads shop and restaurant bills, GST invoices, supermarket, fuel, pharmacy, hotel, cafe, ride, train and utility receipts, including totals with no currency sign (`TOTAL 672.00`, `Total Due`, `Balance Due`), US style dates and bills where OCR reads labels and figures in separate columns. If the first reading finds no amount, the photo is cleaned up (shadow removal, contrast, resizing) and read once more. Nothing already found is ever overwritten by these extra passes (`scan/parser/ReceiptInterpreter.kt`, `scan/parser/ReceiptRows.kt`, `scan/ocr/ReceiptImageEnhancer.kt`).
 - **🎙️ Voice entry**: say one or several transactions ("paid 500 to Rahul, got 2000 salary"). Speech is turned into text on the device with **Whisper** (whisper.cpp, in the `whisperkit` module). The speech model is downloaded once the first time you use it.
 - **💳 Multiple accounts**: bank, cash, card and so on, each with its own balance.
@@ -25,7 +26,7 @@ Money is stored as whole paise (₹12.50 is saved as `1250`), so totals never dr
 - **Language**: [Kotlin](https://kotlinlang.org/)
 - **UI**: [Jetpack Compose](https://developer.android.com/jetpack/compose) and **ManuDesignSystem** (`com.github.manveer13667594:ManuDesignSystem`, from JitPack)
 - **Database**: [Room](https://developer.android.com/training/data-storage/room) 2.8.5 with KSP. The database layout is exported to `app/schemas/` for every version; commit those files, they are the record used to check migrations.
-- **Camera and OCR**: [CameraX](https://developer.android.com/training/camerax) and [ML Kit Text Recognition](https://developers.google.com/ml-kit/vision/text-recognition) (the model is bundled, no download)
+- **Camera and OCR**: [CameraX](https://developer.android.com/training/camerax) and [ML Kit Text Recognition](https://developers.google.com/ml-kit/vision/text-recognition) (fast reader) and [PaddleOCR](https://github.com/PaddlePaddle/PaddleOCR) on ONNX Runtime (accurate reader); both models are bundled, no download
 - **Voice**: [whisper.cpp](https://github.com/ggml-org/whisper.cpp) v1.9.5 through the `whisperkit` module (C++ via CMake)
 - **Data flow**: Kotlin Coroutines and `Flow`
 

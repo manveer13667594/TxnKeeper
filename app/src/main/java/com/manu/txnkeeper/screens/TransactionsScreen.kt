@@ -1,5 +1,8 @@
 package com.manu.txnkeeper
 
+import kotlin.math.abs
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.material.icons.filled.ImportExport
 import androidx.compose.material.icons.filled.Block
 import androidx.compose.runtime.snapshotFlow
@@ -127,6 +130,9 @@ import com.manu.txnkeeper.data.local.updateWithTags
 import com.manu.txnkeeper.data.local.TransactionDao
 import com.manu.txnkeeper.data.local.TransactionEntity
 import com.manu.txnkeeper.data.local.TransactionTotals
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.layout.ColumnScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import com.manu.manudesignsystem.components.ManuChip
@@ -255,7 +261,7 @@ fun TransactionsScreen(
      * Tapping the balance card opens the stats chart for what the list shows now: the query,
      * a title, and whether the line may start from the real account balance (no filters/search on).
      */
-    onOpenStats: (filters: TxnFilters, search: String, accountId: Long?) -> Unit = { _, _, _ -> },
+    onOpenStats: (filters: TxnFilters, search: String, accountId: Long?, currency: String?) -> Unit = { _, _, _, _ -> },
     /** true = the floating + button should show, false = hide it (scrolling down the list). */
     onScrollDirection: (Boolean) -> Unit = {},
     /** Where the + button is on screen, or null while it is not shown. List ads stay clear of it. */
@@ -370,8 +376,8 @@ fun TransactionsScreen(
 
     // ---- Currencies. Every row is shown in its own account's currency. Amounts of different currencies
     // are never added together: with "All accounts" and several currencies in use, the card's numbers
-    // (balance, income, expense, trend line) cover ONE currency at a time, and tapping the card's
-    // currency button switches to the next one.
+    // cover ONE currency, and a line under them shows every currency's balance. Tapping one switches the
+    // card to it.
     val money = remember(accounts) { AccountCurrencies(accounts) }
     var pickedCurrency by rememberSaveable { mutableStateOf<String?>(null) }
     val cardCurrency = money.scope(accountId, pickedCurrency)
@@ -478,8 +484,8 @@ fun TransactionsScreen(
     val balance = selectedAccount?.balancePaise ?: money.balance(cardCurrency)
     val balanceLabel = when {
         selectedAccount != null -> "Balance · ${selectedAccount.name}"
-        cardScoped -> "Balance · all ${Currencies.clean(cardCurrency)} accounts"
-        accounts.size > 1 -> "Balance · all accounts"
+        cardScoped -> "Total balance · ${Currencies.clean(cardCurrency)}"
+        accounts.size > 1 -> "Total balance"
         else -> "Balance"
     }
     val sparkline = remember(sparkBuckets, balance, filtersOn) {
@@ -722,24 +728,6 @@ fun TransactionsScreen(
             ManuTopBar(
                 title = "TxnKeeper",
                 actions = {
-                    // Filter icon, always shown next to the camera. Tap it to open the filters.
-                    // While filters are on, it turns to the accent colour and shows how many.
-                    IconButton(onClick = {
-                        focusManager.clearFocus()
-                        filterSheetOpen = true
-                    }) {
-                        if (filters.activeCount > 0) {
-                            BadgedBox(badge = { Badge { Text("${filters.activeCount}") } }) {
-                                Icon(
-                                    AppIcons.FilterFunnel,
-                                    contentDescription = "Filters applied: ${filters.activeCount}",
-                                    tint = MaterialTheme.colorScheme.primary
-                                )
-                            }
-                        } else {
-                            Icon(AppIcons.FilterFunnel, contentDescription = "Filters")
-                        }
-                    }
 //                    IconButton(onClick = {
 //                        focusManager.clearFocus()
 //                        onScan()
@@ -906,15 +894,24 @@ fun TransactionsScreen(
             val totalsHeader: @Composable (withAd: Boolean) -> Unit = { withAd ->
                 // Hidden while searching, so the results start right under the search box
                 if (!searchOpen) {
-                    TotalsCard(
-                        totals, balance, balanceLabel, sparkline, trendWindow.second,
+                    BalanceCard(
+                        label = balanceLabel,
+                        balance = balance,
                         currency = cardCurrency,
-                        onSwitchCurrency = if (cardScoped) {
-                            { pickedCurrency = money.next(cardCurrency) }
-                        } else null,
+                        income = totals.incomePaise,
+                        expense = totals.expensePaise,
+                        trend = sparkline,
+                        trendLabel = trendWindow.second,
+                        showChartsHint = true,
+                        currencyBalances = if (cardScoped) money.balancesByCurrency() else emptyMap(),
+                        // With "All": the accounts that add up to the balance
+                        accountParts = if (accountId == null && accounts.size > 1) {
+                            accounts.filter { money.of(it.id) == cardCurrency }.map { it.name to it.balancePaise }
+                        } else emptyList(),
+                        onPickCurrency = { pickedCurrency = it },
                         modifier = Modifier.clickable {
                             focusManager.clearFocus()
-                            onOpenStats(filters, search, accountId)
+                            onOpenStats(filters, search, accountId, if (cardScoped) cardCurrency else null)
                         }
                     )
                 }
@@ -926,12 +923,40 @@ fun TransactionsScreen(
                         hidden = adsCovered || selectionMode
                     )
                 }
-                Text(
-                    text = countLabel,
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(top = 14.dp, bottom = 2.dp)
-                )
+                // "Transactions (36)" with the filter button at the right end of the same line.
+                // While filters are on, the icon turns to the accent colour and shows how many.
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = countLabel,
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    IconButton(
+                        onClick = {
+                            focusManager.clearFocus()
+                            filterSheetOpen = true
+                        },
+                        modifier = Modifier.size(40.dp)
+                    ) {
+                        if (filters.activeCount > 0) {
+                            BadgedBox(badge = { Badge { Text("${filters.activeCount}") } }) {
+                                Icon(
+                                    AppIcons.FilterFunnel,
+                                    contentDescription = "Filters applied: ${filters.activeCount}",
+                                    tint = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                        } else {
+                            Icon(AppIcons.FilterFunnel, contentDescription = "Filters")
+                        }
+                    }
+                }
             }
 
             // ---- The list, or a message when there is nothing to show
@@ -1328,153 +1353,6 @@ private fun ScrollToTopButton(
                 Icon(Icons.Default.KeyboardArrowUp, contentDescription = "Back to top")
             }
         }
-    }
-}
-
-@Composable
-private fun TotalsCard(
-    totals: TransactionTotals,
-    balance: Long,
-    balanceLabel: String,
-    trend: List<Long>,
-    trendLabel: String?,
-    /** The currency of every number on the card. */
-    currency: String = DEFAULT_CURRENCY,
-    /** Not null when several currencies are in use: shows a small button that switches the card to the next one. */
-    onSwitchCurrency: (() -> Unit)? = null,
-    modifier: Modifier = Modifier
-) {
-    val net = totals.incomePaise - totals.expensePaise
-    val scheme = MaterialTheme.colorScheme
-    val shape = RoundedCornerShape(24.dp)
-    Box(
-        modifier = modifier
-            .fillMaxWidth()
-            // A clean surface lifted off the page by a soft shadow, like the transaction cards below it
-            .shadow(4.dp, shape, ambientColor = Color.Black.copy(alpha = 0.25f), spotColor = Color.Black.copy(alpha = 0.25f))
-            .clip(shape)
-            .background(scheme.surface)
-            .border(1.dp, scheme.onSurface.copy(alpha = 0.06f), shape)
-            .padding(horizontal = 14.dp, vertical = 11.dp)
-    ) {
-        Column {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            text = balanceLabel,
-                            style = MaterialTheme.typography.labelMedium,
-                            color = scheme.onSurfaceVariant,
-                            maxLines = 1,
-                            modifier = Modifier.weight(1f, fill = false)
-                        )
-                        if (onSwitchCurrency != null) {
-                            // Several currencies: the numbers on this card are for one at a time
-                            Text(
-                                text = "  ⇄ ${Currencies.clean(currency)}",
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.SemiBold,
-                                color = scheme.primary,
-                                maxLines = 1,
-                                modifier = Modifier.clickable(onClick = onSwitchCurrency)
-                            )
-                        }
-                    }
-                    Text(
-                        text = formatBalance(balance, currency),
-                        style = MaterialTheme.typography.headlineMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = if (balance < 0) ExpenseColor else scheme.onSurface,
-                        maxLines = 1,
-                        modifier = Modifier.padding(top = 0.dp)
-                    )
-                }
-                // The top-right corner: a small preview of the Stats chart
-                if (trend.size >= 2) {
-                    Column(
-                        modifier = Modifier.padding(start = 12.dp),
-                        horizontalAlignment = Alignment.End
-                    ) {
-                        Sparkline(
-                            values = trend,
-                            modifier = Modifier.size(width = 104.dp, height = 36.dp)
-                        )
-                        if (trendLabel != null) {
-                            // What the line covers, and how much the balance moved over that time
-                            val moved = trend.last() - trend.first()
-                            Row {
-                                Text(
-                                    text = "$trendLabel ",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = scheme.onSurfaceVariant
-                                )
-                                Text(
-                                    text = formatSignedMoney(moved, currency),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = if (moved >= 0) IncomeColor else ExpenseColor
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-            Row(
-                modifier = Modifier.padding(top = 8.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                StatPill("Income", formatMoney(totals.incomePaise, currency), IncomeColor, Icons.Default.ArrowDownward, Modifier.weight(1f))
-                StatPill("Expense", formatMoney(totals.expensePaise, currency), ExpenseColor, Icons.Default.ArrowUpward, Modifier.weight(1f))
-            }
-            // A hint that the whole card opens the charts
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.Center
-            ) {
-                Text(
-                    text = "Charts & insights",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = scheme.primary
-                )
-                Icon(
-                    Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                    contentDescription = null,
-                    tint = scheme.primary,
-                    modifier = Modifier.size(16.dp)
-                )
-            }
-        }
-    }
-}
-
-/** One of the three small tinted tiles under the balance: a coloured arrow, the label and the amount. */
-@Composable
-private fun StatPill(label: String, value: String, color: Color, icon: ImageVector, modifier: Modifier = Modifier) {
-    Column(
-        modifier = modifier
-            .clip(RoundedCornerShape(16.dp))
-            .background(color.copy(alpha = 0.11f))
-            .padding(horizontal = 10.dp, vertical = 6.dp)
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Icon(icon, contentDescription = null, tint = color, modifier = Modifier.size(14.dp))
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(start = 4.dp),
-                maxLines = 1
-            )
-        }
-        Text(
-            text = value,
-            style = MaterialTheme.typography.titleSmall,
-            fontWeight = FontWeight.Bold,
-            color = color,
-            maxLines = 1,
-            modifier = Modifier.padding(top = 1.dp)
-        )
     }
 }
 

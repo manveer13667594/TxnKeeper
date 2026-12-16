@@ -32,12 +32,11 @@ class ReviewModelTest {
         assertNull(ReviewLogic.wordAt(words, 900f, 900f, 5f))
     }
 
-    @Test fun startingLabelsFromTheNormalParsersAndKit() {
-        val (words, text) = receipt()
-        val normal = ParsedTransaction(title = "Cafe Aroma", amount = 450.0, paymentMethod = "UPI")
-        val i = text.indexOf("14/03/2026")
-        val kit = listOf(KitSpan("date", i, i + 10), KitSpan("time", text.indexOf("17:30"), text.indexOf("17:30") + 5))
-        val labels = ReviewLogic.initialLabels(words, normal, kit)
+    @Test fun startingLabelsFromTheParsers() {
+        val (words, _) = receipt()
+        val normal = ParsedTransaction(title = "Cafe Aroma", amount = 450.0, paymentMethod = "UPI", dateMillis = java.time.LocalDate.of(2026, 3, 14).atTime(12, 0)
+            .atZone(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli(), timeOfDayMs = (17 * 60L + 30) * 60_000L)
+        val labels = ReviewLogic.initialLabels(words, normal)
         assertEquals(ReviewLabel.TITLE, labels[0]); assertEquals(ReviewLabel.TITLE, labels[1])
         assertEquals(ReviewLabel.AMOUNT, labels[4])
         assertEquals(ReviewLabel.PAYMENT, labels[9])

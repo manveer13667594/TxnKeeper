@@ -3,7 +3,7 @@ package com.manu.txnkeeper
 /*
  * DEBUG BUILDS ONLY (for now). The "Review on image" screen: the scanned photo with every word tappable.
  * Words are marked with a label (Title, Amount, Date, Time, Payment, Note). The labels start from what the
- * parsers and ML Kit found, the user fixes them by tapping or dragging over words, and "Next" fills the form.
+ * parsers found, the user fixes them by tapping or dragging over words, and "Next" fills the form.
  *
  * This file is plain Kotlin (no Android UI) so it is unit-tested: see ReviewModelTest.
  */
@@ -15,7 +15,7 @@ data class OcrWord(
     val top: Int,
     val right: Int,
     val bottom: Int,
-    /** Range [start, end) of this word in the text that was given to the models. */
+    /** Range [start, end) of this word in the scanned text. */
     val start: Int,
     val end: Int,
     val line: Int
@@ -70,26 +70,20 @@ object ReviewLogic {
     // ------------------------------------------------------------------ starting labels
 
     /**
-     * Labels to start with. What the normal parsers found comes first (it is found again among the words
-     * by its text), then ML Kit's positions fill what is still missing.
+     * Labels to start with: what the parsers found, found again among the words by its text.
      */
-    fun initialLabels(words: List<OcrWord>, normal: ParsedTransaction, kitSpans: List<KitSpan>): Map<Int, ReviewLabel> {
+    fun initialLabels(words: List<OcrWord>, normal: ParsedTransaction): Map<Int, ReviewLabel> {
         val out = LinkedHashMap<Int, ReviewLabel>()
         fun put(label: ReviewLabel, indices: List<Int>) { indices.forEach { if (it !in out) out[it] = label } }
 
-        normal.amount?.let { wanted -> findWindow(words, 1) { t -> SmartMerge.parseAmount(t)?.let { Math.abs(it - wanted) < 0.005 } == true }?.let { put(ReviewLabel.AMOUNT, it) } }
+        normal.amount?.let { wanted -> findWindow(words, 1) { t -> FieldText.parseAmount(t)?.let { Math.abs(it - wanted) < 0.005 } == true }?.let { put(ReviewLabel.AMOUNT, it) } }
         normal.title?.let { t -> findWindow(words, 8) { it.equals(t, ignoreCase = true) }?.let { put(ReviewLabel.TITLE, it) } }
-        normal.paymentMethod?.let { m -> findWindow(words, 2) { SmartMerge.canonicalPayment(it) == m }?.let { put(ReviewLabel.PAYMENT, it) } }
+        normal.paymentMethod?.let { m -> findWindow(words, 2) { FieldText.canonicalPayment(it) == m }?.let { put(ReviewLabel.PAYMENT, it) } }
         normal.dateMillis?.let { wanted ->
             findWindow(words, 4) { t -> dateOf(t)?.let { sameDay(it, wanted) } == true }?.let { put(ReviewLabel.DATE, it) }
         }
-        normal.timeOfDayMs?.let { wanted -> findWindow(words, 2) { SmartMerge.parseTimeOfDay(it) == wanted }?.let { put(ReviewLabel.TIME, it) } }
+        normal.timeOfDayMs?.let { wanted -> findWindow(words, 2) { FieldText.parseTimeOfDay(it) == wanted }?.let { put(ReviewLabel.TIME, it) } }
 
-        // ML Kit's own positions for what the text matching did not find
-        kitSpans.forEach { s ->
-            val label = when (s.label) { "amount" -> ReviewLabel.AMOUNT; "date" -> ReviewLabel.DATE; "time" -> ReviewLabel.TIME; else -> null } ?: return@forEach
-            if (out.values.none { it == label }) put(label, wordsInSpan(words, s.start, s.end))
-        }
         return out
     }
 
@@ -144,11 +138,11 @@ object ReviewLogic {
         for (label in touched) {
             val text = texts[label]
             when (label) {
-                ReviewLabel.TITLE -> p = p.copy(title = SmartMerge.cleanTitle(text))
+                ReviewLabel.TITLE -> p = p.copy(title = FieldText.cleanTitle(text))
                 ReviewLabel.AMOUNT -> {
                     if (text == null) p = p.copy(amount = null)
                     else {
-                        val v = SmartMerge.parseAmount(text)
+                        val v = FieldText.parseAmount(text)
                         if (v == null) problems.add("Amount: can't read \"$text\" as a number")
                         else p = p.copy(amount = v, currency = CurrencyDetector.detect(text) ?: p.currency)
                     }
@@ -163,14 +157,14 @@ object ReviewLogic {
                 ReviewLabel.TIME -> {
                     if (text == null) p = p.copy(timeOfDayMs = null)
                     else {
-                        val t = SmartMerge.parseTimeOfDay(text)
+                        val t = FieldText.parseTimeOfDay(text)
                         if (t == null) problems.add("Time: can't read \"$text\" as a time") else p = p.copy(timeOfDayMs = t)
                     }
                 }
                 ReviewLabel.PAYMENT -> {
                     if (text == null) p = p.copy(paymentMethod = null)
                     else {
-                        val m = SmartMerge.canonicalPayment(text)
+                        val m = FieldText.canonicalPayment(text)
                         if (m == null) problems.add("Payment: \"$text\" is not UPI, card, cash or bank transfer") else p = p.copy(paymentMethod = m)
                     }
                 }

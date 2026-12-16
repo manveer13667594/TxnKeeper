@@ -111,8 +111,6 @@ class MainActivity : ComponentActivity() {
         AdFreePass.init(this)
         // The voice model downloads by itself; does nothing if it is already on the phone
         VoiceModelDownloader.start(this)
-        // Debug builds only: on-device reading model, compared with the normal parsers (does nothing in release)
-        SmartExtractor.init(this, settings.smartExtraction, settings.fillFormWithModel)
         setContent {
             // Light / dark comes from Settings; "System default" follows the phone
             val darkTheme = when (settings.themeMode) {
@@ -368,7 +366,7 @@ fun TxnkeeperApp(
         val previous = scanImage
         scanImage = scope.async { ReceiptStore.saveFromUri(context, uri) }
         if (previous != null) scope.launch { ReceiptStore.delete(context, previous.await()) }
-        ocr.run(uri)
+        ocr.run(uri, settings.accurateScan)
     }
 
     /** Nothing usable was found in the photo: its saved copy is not needed. */
@@ -805,8 +803,8 @@ fun TxnkeeperApp(
                             reopenMenuSignal = menuReopenSignal,
                             onMenuVisibleChange = { homeMenuOpen = it },
                             onScan = { openCamera() },
-                            onOpenStats = { filters, search, account ->
-                                statsRequest = StatsRequest(filters, search, account)
+                            onOpenStats = { filters, search, account, currency ->
+                                statsRequest = StatsRequest(filters, search, account, currency)
                                 showStats = true
                             },
                             onScrollDirection = { fabVisible = it },

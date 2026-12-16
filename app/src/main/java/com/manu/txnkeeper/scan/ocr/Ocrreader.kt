@@ -48,8 +48,8 @@ class OcrController(
     /** Debug builds only: extra lines for the insights card (labels, guesses ...). */
     private var debugNotes: List<String> = emptyList()
     private val mainHandler = Handler(Looper.getMainLooper())
-    /** Debug builds only: how long the normal parsers took for this scan (ms). */
-    private var rulesMs = 0.0
+    /** How this scan reads: PaddleOCR (better accuracy) or Google's text recognition (faster). */
+    private var usePaddle = true
     /** Debug builds only: the first pass's words and boxes (kept while the later steps finish). */
     private var reviewData: ReviewData? = null
     /** Debug builds only: the log note about the PaddleOCR comparison of this scan, and which scan has been logged. */
@@ -67,6 +67,7 @@ class OcrController(
     /**
      * Debug builds only: reads the same picture with Google's text recognition and shows both texts side by
      * side in the debug card. Nothing here changes what fills the form (PaddleOCR's reading does that).
+     * Only runs when "Better accuracy" is on.
      */
     private fun compareWithGoogle(uri: Uri, thisRun: Int, paddle: PaddleResult) {
         val started = System.currentTimeMillis()
@@ -110,10 +111,11 @@ class OcrController(
     }
 
     /**
-     * Starts a scan. PaddleOCR (the models in assets/ppocr) reads the picture; when it isn't in the app or can't
-     * read this picture, Google's text recognition does. Debug builds also read it with Google for comparison.
+     * Starts a scan. With [accurate], PaddleOCR (the models downloaded from Google Play) reads the picture; when it isn't
+     * in the app or can't read this picture, Google's text recognition does. Without it, only Google reads it,
+     * which is quicker. Debug builds compare the two when [accurate] is on.
      */
-    fun run(uri: Uri) {
+    fun run(uri: Uri, accurate: Boolean) {
         busy = true
         outcome = null
         val thisRun = ++runId
@@ -122,7 +124,11 @@ class OcrController(
         reviewData = null
         paddleNote = null
         if (DebugMode.on) DebugInsights.ocrCompare = null
-        if (!PaddleOcr.hasModels(context)) {
+        // Better accuracy needs the models from Google Play. If they are not here yet, start the download
+        // and let Google read this one, so the scan never waits.
+        if (accurate && !PaddleOcr.hasModels(context)) PaddleModels.ensure(context)
+        usePaddle = accurate && PaddleOcr.hasModels(context)
+        if (!usePaddle) {
             runGoogle(uri, thisRun)
             return
         }
@@ -141,7 +147,7 @@ class OcrController(
         }
     }
 
-    /** Google's text recognition reads the picture (the fallback, or the only reader when PaddleOCR isn't in the app). */
+    /** Google's text recognition reads the picture (the faster choice, and the fallback for PaddleOCR). */
     private fun runGoogle(uri: Uri, thisRun: Int) {
         try {
             val image = InputImage.fromFilePath(context, uri)
@@ -166,7 +172,6 @@ class OcrController(
     private fun handleLines(uri: Uri, thisRun: Int, rawText: String, lines: List<OcrLine>) {
         // Fix verifiable OCR slips first (e.g. rupee sign read as a digit, checked against the words)
         val fixed = OcrCorrector.correct(lines)
-        val rulesStart = System.nanoTime()
         val base = TransactionParser.parse(fixed.lines)
         // Nothing found in figures but the words give an amount -> use it
         val parsed = if (base.amount == null && fixed.wordsAmount != null)
@@ -174,7 +179,6 @@ class OcrController(
         // Labels and figures that OCR read in separate columns are put back on one row.
         // Only empty fields get filled; anything already found stays as it was.
         val complete = ReceiptInterpreter.fillFromRows(parsed, lines)
-        rulesMs = (System.nanoTime() - rulesStart) / 1_000_000.0
         if (complete.amount == null) {
             // Still no amount (faded print, shadow, tiny picture): try once more on a cleaned-up copy
             retryOnCleanImage(uri, thisRun, rawText, complete)
@@ -186,34 +190,22 @@ class OcrController(
     /** Hands the finished scan to the screen, unless a newer scan has started meanwhile. */
     private fun publish(thisRun: Int, rawText: String, parsed: ParsedTransaction, suggestions: List<String> = emptyList()) {
         if (thisRun != runId) return
-        // Debug builds only: the on-device model reads the same text, to compare with the normal parsers.
-        // The form gets the normal reading unless "Fill form with model" is on. In release builds
-        // (or with the model off) the callback runs at once with null and nothing changes.
-        // (the models read the same words the review screen shows, so their positions match its boxes)
-        val review = reviewData
-        SmartExtractor.compare(review?.text ?: rawText, parsed, rulesMs) { cmp ->
-            if (thisRun != runId) return@compare   // a newer scan started meanwhile
-            if (DebugMode.on) {
-                DebugInsights.recordScan(
-                    rawText,
-                    parsed,
-                    debugNotes + listOf(
-                        "Title suggestions: " + (suggestions.joinToString().ifEmpty { "none" }),
-                        "Time: ${System.currentTimeMillis() - startedAtMs} ms"
-                    )
+        if (DebugMode.on) {
+            DebugInsights.recordScan(
+                rawText,
+                parsed,
+                debugNotes + listOf(
+                    "Reader: " + (if (usePaddle) "PaddleOCR (accurate)" else "Google (fast)"),
+                    "Title suggestions: " + (suggestions.joinToString().ifEmpty { "none" }),
+                    "Time: ${System.currentTimeMillis() - startedAtMs} ms"
                 )
-                cmp?.let { DebugInsights.attachComparison(it) }
-                publishedRun = thisRun
-                paddleNote?.let { DebugDataLog.appendNote(it) }
-            }
-            val shown = if (cmp != null && SmartExtractor.fillWithModel) cmp.merged else parsed
-            val reviewReady = review?.let {
-                val base = if (cmp?.kit != null) SmartMerge.merge(shown, cmp.kit) else shown
-                it.withInitial(ReviewLogic.initialLabels(it.words, parsed, cmp?.kitSpans.orEmpty()), base)
-            }
-            outcome = OcrOutcome(rawText, shown, suggestions, reviewReady)
-            busy = false
+            )
+            publishedRun = thisRun
+            paddleNote?.let { DebugDataLog.appendNote(it) }
         }
+        val review = reviewData?.let { it.withInitial(ReviewLogic.initialLabels(it.words, parsed), parsed) }
+        outcome = OcrOutcome(rawText, parsed, suggestions, review)
+        busy = false
     }
 
     /**
@@ -271,7 +263,7 @@ class OcrController(
                 mainHandler.post { finish(first) }
                 return@Thread
             }
-            if (PaddleOcr.hasModels(context)) {
+            if (usePaddle) {
                 mainHandler.post {
                     PaddleOcr.readBitmap(context, bitmap) { result ->
                         bitmap.recycle()

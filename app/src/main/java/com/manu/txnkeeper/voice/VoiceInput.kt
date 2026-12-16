@@ -455,7 +455,7 @@ object VoiceEngine {
     fun unavailableReason(context: Context): String? = when {
         WhisperKit.isSupported || PhoneRecogniser.canUseMic(context) -> null
         !SpeechRecognizer.isRecognitionAvailable(context) -> "Voice entry isn't available on this phone."
-        else -> "To use voice on this phone, turn on Fast voice entry in Settings, then Defaults."
+        else -> "To use voice on this phone, turn on Online voice recognition in Settings, then App preferences."
     }
 
     /** Downloads the model if needed and loads it, without transcribing anything. */
@@ -656,9 +656,7 @@ internal fun fillFromSpeech(form: TxnFormState, text: String) {
         form.notice = "Could not hear anything. Try again, a bit closer to the mic."
         return
     }
-    val rulesStart = System.nanoTime()
     val found = SpokenTransactionParser.parseAll(text)
-    val rulesMs = (System.nanoTime() - rulesStart) / 1_000_000.0
     // Debug builds only: what was heard and what the parser made of it
     if (DebugMode.on) {
         DebugInsights.recordVoice(
@@ -673,23 +671,12 @@ internal fun fillFromSpeech(form: TxnFormState, text: String) {
     }
     // Nothing with an amount: still use whatever the parser could pick up (a title, a date...)
     val single = found.firstOrNull() ?: SpokenTransactionParser.parse(text)
-    // Debug builds only: the on-device model reads the same words, to compare with the normal parser.
-    // (Several transactions in one recording stay with the normal parser: the model reads one per text.)
-    val myCall = ++speechCall
-    SmartExtractor.compare(text, single, rulesMs) { cmp ->
-        if (myCall != speechCall) return@compare   // a newer recording was handled meanwhile
-        cmp?.let { DebugInsights.attachComparison(it) }
-        val merged = if (cmp != null && SmartExtractor.fillWithModel) cmp.merged else single
-        if (merged.isEmpty) {
-            form.notice = "Heard: \"$text\". Couldn't find transaction details in this."
-        } else {
-            form.fill(merged, message = "Heard: \"$text\". Check the form, then save.")
-        }
+    if (single.isEmpty) {
+        form.notice = "Heard: \"$text\". Couldn't find transaction details in this."
+    } else {
+        form.fill(single, message = "Heard: \"$text\". Check the form, then save.")
     }
 }
-
-/** Counts spoken texts, so a slow model answer for an old recording can't overwrite a newer one. */
-private var speechCall = 0
 
 /**
  * The icon at the right end of the Add page's top bar, there only when the two speech engines

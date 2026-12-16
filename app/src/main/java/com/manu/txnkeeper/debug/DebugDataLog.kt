@@ -12,7 +12,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -47,18 +46,16 @@ import java.util.concurrent.Executors
 /*
  * DEBUG BUILDS ONLY. Keeps a private log for improving the scan and voice parsers, ONE ROW PER
  * TRANSACTION: where it came from (Scan / Voice / Manual), the raw text, what the normal parsers found,
- * what the on-device model found, which of the two filled the form, how long each took, and the fields
- * you actually saved (with the account's currency), so the mistakes of each can be found. The rows can be exported as a CSV
+ * and the fields you actually saved (with the account's currency), so the parsers' mistakes can be found. The rows can be exported as a CSV
  * (opens in Excel / Google Sheets) or a JSON file: all of them, the latest scan or recording, or only the
  * ticked ones. Everything checks BuildConfig.DEBUG (constant false in release),
  * so none of this exists in the release APK, and nothing ever leaves the phone unless you share the file.
  */
 
 /**
- * One transaction. [detected] is what the normal parsers found (null for a manually typed one); [model] is
- * what the on-device model found (null when it did not run); [saved] is null until it is saved.
- * Currency is written as the codes the text allowed ("USD/CAD/AUD" for a plain "$"), and as the account's
- * code in [saved].
+ * One transaction. [detected] is what the parsers found (null for a manually typed one); [saved] is null
+ * until it is saved. Currency is written as the codes the text allowed ("USD/CAD/AUD" for a plain "$"),
+ * and as the account's code in [saved].
  */
 data class DebugSample(
     val id: String,
@@ -70,16 +67,7 @@ data class DebugSample(
     val saved: Map<String, String?>? = null,
     val notes: List<String> = emptyList(),
     /** Entries of one recording share a group. */
-    val group: String = id,
-    val model: Map<String, String?>? = null,
-    /** Milliseconds the normal parsers / the model took, or null when not measured. */
-    val rulesMs: Double? = null,
-    val modelMs: Double? = null,
-    /** ML Kit Entity Extraction's reading (amount, currency, date, time) and its time. */
-    val kit: Map<String, String?>? = null,
-    val kitMs: Double? = null,
-    /** What filled the form: "normal", "model" (model + normal) or a button on the debug card. */
-    val filledWith: String = "normal"
+    val group: String = id
 ) {
     private fun wrong(found: Map<String, String?>?, fields: List<String>): List<String> {
         val final = saved ?: return emptyList()
@@ -87,14 +75,8 @@ data class DebugSample(
         return fields.filter { differs(it, f[it], final[it]) }
     }
 
-    /** The fields you changed from what the normal parsers detected (empty for manual or unsaved ones). */
+    /** The fields you changed from what the parsers detected (empty for manual or unsaved ones). */
     fun editedFields(): List<String> = wrong(detected, FIELD_NAMES)
-
-    /** The fields where the model's reading is not what you saved (empty when it did not run). */
-    fun modelWrongFields(): List<String> = wrong(model, MODEL_FIELD_NAMES)
-
-    /** The same for ML Kit, which can only read these four fields. */
-    fun kitWrongFields(): List<String> = wrong(kit, KIT_FIELD_NAMES)
 
     val status: String
         get() = when {
@@ -122,15 +104,6 @@ internal fun differs(field: String, found: String?, saved: String?): Boolean = w
 }
 
 private val FIELD_NAMES = listOf("title", "amount", "type", "payment", "date", "time", "currency", "description")
-
-/** The model never says income or expense. */
-private val MODEL_FIELD_NAMES = FIELD_NAMES - "type"
-
-/** What ML Kit Entity Extraction can read. */
-private val KIT_FIELD_NAMES = listOf("amount", "currency", "date", "time")
-
-/** The fields compared in the summary at the top of the log. */
-private val SCORED_FIELDS = listOf("title", "amount", "payment", "date", "currency")
 
 private fun fmtAmount(v: Double): String = if (v % 1.0 == 0.0) v.toLong().toString() else "%.2f".format(Locale.US, v)
 
@@ -252,22 +225,6 @@ object DebugDataLog {
         }
     }
 
-    /** The model's reading and the two timings, for the rows of the latest scan / single spoken entry. */
-    fun attachModel(model: Map<String, String?>?, kit: Map<String, String?>?, rulesMs: Double, modelMs: Double?, kitMs: Double?, filledWith: String) {
-        if (!DebugMode.on || latestGroup.isEmpty()) return
-        samples = samples.map {
-            if (it.id in latestGroup) it.copy(model = model, kit = kit, rulesMs = rulesMs, modelMs = modelMs, kitMs = kitMs, filledWith = filledWith) else it
-        }
-        persist()
-    }
-
-    /** What filled the form changed (a "Fill ..." button on the debug card). */
-    fun setFilledWith(filledWith: String) {
-        if (!DebugMode.on || latestGroup.isEmpty()) return
-        samples = samples.map { if (it.id in latestGroup) it.copy(filledWith = filledWith) else it }
-        persist()
-    }
-
     /** Adds a note to the rows of the latest scan / recording. */
     fun appendNote(line: String) {
         if (!DebugMode.on) return
@@ -310,17 +267,9 @@ object DebugDataLog {
         put("source", s.source)
         put("status", s.status)
         put("raw_text", if (redact) mask(s.rawText) else s.rawText)
-        put("detected", fieldsJson(s.detected, redact))   // what the normal parsers found
-        put("model", fieldsJson(s.model, redact))
-        put("kit", fieldsJson(s.kit, redact))
-        put("kit_ms", s.kitMs ?: JSONObject.NULL)
-        put("kit_wrong_fields", JSONArray(s.kitWrongFields()))
+        put("detected", fieldsJson(s.detected, redact))   // what the parsers found
         put("saved", fieldsJson(s.saved, redact))
-        put("normal_ms", s.rulesMs ?: JSONObject.NULL)
-        put("model_ms", s.modelMs ?: JSONObject.NULL)
-        put("filled_with", s.filledWith)
         put("edited_fields", JSONArray(s.editedFields()))
-        put("model_wrong_fields", JSONArray(s.modelWrongFields()))
         put("notes", JSONArray(s.notes.map { if (redact) mask(it) else it }))
     }
 
@@ -335,13 +284,7 @@ object DebugDataLog {
         val time = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss", Locale.US).parse(o.getString("time"))?.time ?: 0L
         DebugSample(
             o.getString("id"), time, o.getString("source"), o.getString("raw_text"),
-            fields("detected"), fields("saved"), notes, o.optString("group", o.getString("id")),
-            fields("model"),
-            if (o.isNull("normal_ms")) null else o.optDouble("normal_ms"),
-            if (o.isNull("model_ms")) null else o.optDouble("model_ms"),
-            filledWith = o.optString("filled_with", "normal"),
-            kit = if (o.has("kit")) fields("kit") else null,
-            kitMs = if (!o.has("kit_ms") || o.isNull("kit_ms")) null else o.optDouble("kit_ms")
+            fields("detected"), fields("saved"), notes, o.optString("group", o.getString("id"))
         )
     } catch (e: Exception) {
         null
@@ -363,21 +306,14 @@ object DebugDataLog {
     private fun toCsv(chosen: List<DebugSample>, redact: Boolean): String {
         fun m(v: String?) = if (redact && v != null) mask(v) else v
         val header = listOf("time", "source", "status", "raw_text") +
-                FIELD_NAMES.map { "normal_$it" } + FIELD_NAMES.map { "model_$it" } + KIT_FIELD_NAMES.map { "kit_$it" } + FIELD_NAMES.map { "saved_$it" } +
-                listOf("normal_ms", "model_ms", "kit_ms", "filled_with", "normal_edited_fields", "model_wrong_fields", "kit_wrong_fields", "notes")
+                FIELD_NAMES.map { "normal_$it" } + FIELD_NAMES.map { "saved_$it" } +
+                listOf("normal_edited_fields", "notes")
         val fmt = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US)
         val rows = chosen.sortedBy { it.time }.map { s ->
             (listOf(fmt.format(Date(s.time)), s.source, s.status, m(s.rawText)) +
                     FIELD_NAMES.map { m(s.detected?.get(it)) } +
-                    FIELD_NAMES.map { m(s.model?.get(it)) } +
-                    KIT_FIELD_NAMES.map { m(s.kit?.get(it)) } +
                     FIELD_NAMES.map { m(s.saved?.get(it)) } +
-                    listOf(
-                        s.rulesMs?.let { "%.1f".format(Locale.US, it) }, s.modelMs?.let { "%.1f".format(Locale.US, it) },
-                        s.kitMs?.let { "%.1f".format(Locale.US, it) },
-                        s.filledWith, s.editedFields().joinToString(", "), s.modelWrongFields().joinToString(", "), s.kitWrongFields().joinToString(", "),
-                        m(s.notes.joinToString(" | "))
-                    ))
+                    listOf(s.editedFields().joinToString(", "), m(s.notes.joinToString(" | "))))
                 .joinToString(",") { cell(it) }
         }
         // The byte-order mark makes Excel read the file as UTF-8 (the rupee sign shows properly)
@@ -417,29 +353,10 @@ object DebugDataLog {
     }
 }
 
-/** How often each reading matched what was saved, over the saved rows the model also read. */
-internal fun modelStats(samples: List<DebugSample>): List<String> {
-    val rows = samples.filter { it.saved != null && it.detected != null && (it.model != null || it.kit != null) }
-    if (rows.isEmpty()) return listOf("No saved entries read by the models yet")
-    val lines = ArrayList<String>()
-    lines.add("Over ${rows.size} saved entries (right = same as you saved; rust / kit count only entries that model read):")
-    SCORED_FIELDS.forEach { f ->
-        val normal = rows.count { !differs(f, it.detected!![f], it.saved!![f]) }
-        val rust = rows.filter { it.model != null }
-        val kit = rows.filter { it.kit != null }
-        val rustText = "rust ${rust.count { !differs(f, it.model!![f], it.saved!![f]) }}/${rust.size}"
-        val kitText = if (f in KIT_FIELD_NAMES) " · kit ${kit.count { !differs(f, it.kit!![f], it.saved!![f]) }}/${kit.size}" else ""
-        lines.add("  ${f.replaceFirstChar { c -> c.uppercase() }}: normal $normal/${rows.size} · $rustText$kitText")
-    }
-    fun avg(v: List<Double>) = if (v.isEmpty()) "n/a" else "%.1f ms".format(Locale.US, v.average())
-    lines.add("  Average time: normal ${avg(rows.mapNotNull { it.rulesMs })} · rust ${avg(rows.mapNotNull { it.modelMs })} · kit ${avg(rows.mapNotNull { it.kitMs })}")
-    return lines
-}
-
 /** One reading's value, or a dash. */
 private fun cellText(v: String?) = v ?: "-"
 
-/** The details of one row: raw text, then a Field / Normal / Model / Saved table, then timings. */
+/** The details of one row: raw text, then a Field / Detected / Saved table, then notes. */
 @Composable
 private fun SampleDetails(s: DebugSample) {
     val ok = MaterialTheme.colorScheme.primary
@@ -450,7 +367,7 @@ private fun SampleDetails(s: DebugSample) {
             Text(s.rawText, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace)
         }
         Row {
-            listOf("Field", "Normal", "Rust", "Kit", "Saved").forEachIndexed { i, h ->
+            listOf("Field", "Detected", "Saved").forEachIndexed { i, h ->
                 Text(h, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(if (i == 0) 0.9f else 1.2f))
             }
         }
@@ -462,16 +379,8 @@ private fun SampleDetails(s: DebugSample) {
             Row {
                 Text(f, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(0.9f))
                 Text(cellText(s.detected?.get(f)), style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace, color = colour(s.detected), modifier = Modifier.weight(1.2f))
-                Text(cellText(s.model?.get(f)), style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace, color = if (f == "type") Color.Unspecified else colour(s.model), modifier = Modifier.weight(1.2f))
-                Text(cellText(s.kit?.get(f)), style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace, color = if (f in KIT_FIELD_NAMES) colour(s.kit) else Color.Unspecified, modifier = Modifier.weight(1.2f))
                 Text(cellText(saved), style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace, modifier = Modifier.weight(1.2f))
             }
-        }
-        if (s.rulesMs != null || s.modelMs != null) {
-            Text(
-                "Normal ${s.rulesMs?.let { "%.1f ms".format(Locale.US, it) } ?: "n/a"} · Rust ${s.modelMs?.let { "%.1f ms".format(Locale.US, it) } ?: "n/a"} · Kit ${s.kitMs?.let { "%.1f ms".format(Locale.US, it) } ?: "n/a"} · form filled with: ${s.filledWith}",
-                style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace
-            )
         }
         s.notes.forEach { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
     }
@@ -489,7 +398,6 @@ fun DebugDataDialog(onDismiss: () -> Unit) {
     val chosen = if (selected.isEmpty()) samples else samples.filter { it.id in selected }
     val dateFormat = remember { SimpleDateFormat("dd MMM HH:mm", Locale.getDefault()) }
     val open = remember { emptyList<String>().toMutableStateList() }
-    val stats = remember(samples) { modelStats(samples) }
 
     Dialog(onDismissRequest = onDismiss) {
         ManuCard(modifier = Modifier.fillMaxWidth().fillMaxHeight(0.85f)) {
@@ -510,11 +418,6 @@ fun DebugDataDialog(onDismiss: () -> Unit) {
                         selected.addAll(DebugDataLog.latestGroup)
                     }) { Text("Latest scan") }
                 }
-                SelectionContainer {
-                    Column {
-                        stats.forEach { Text(it, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace) }
-                    }
-                }
                 LazyColumn(modifier = Modifier.weight(1f)) {
                     items(samples, key = { it.id }) { s ->
                         val on = s.id in selected
@@ -529,9 +432,7 @@ fun DebugDataDialog(onDismiss: () -> Unit) {
                                 Checkbox(checked = on, onCheckedChange = { if (on) selected.remove(s.id) else selected.add(s.id) })
                                 Column(modifier = Modifier.padding(start = 8.dp)) {
                                     Text(
-                                        "${s.source} · ${dateFormat.format(Date(s.time))} · ${s.status}" +
-                                                (if (s.model != null) " · rust: ${s.modelWrongFields().let { w -> if (w.isEmpty()) "all right" else "wrong ${w.joinToString()}" }}" else "") +
-                                                (if (s.kit != null) " · kit: ${s.kitWrongFields().let { w -> if (w.isEmpty()) "all right" else "wrong ${w.joinToString()}" }}" else ""),
+                                        "${s.source} · ${dateFormat.format(Date(s.time))} · ${s.status}",
                                         style = MaterialTheme.typography.labelLarge
                                     )
                                     val edits = s.editedFields()
@@ -552,7 +453,7 @@ fun DebugDataDialog(onDismiss: () -> Unit) {
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                     if (s.id !in open) {
-                                        Text("tap to see raw / normal / model / saved", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        Text("tap to see raw / detected / saved", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                     }
                                 }
                             }

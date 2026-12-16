@@ -139,18 +139,18 @@ val JustSavedSaver: Saver<SnapshotStateList<JustSaved>, Any> = Saver(
     }
 )
 
-private const val TICK_SPEED = 1.25f              // the 4 second animation plays in about 3
+private const val TICK_SPEED = 1.7f               // the 4 second animation plays in about 2.4
 private const val PLAYED_AT = 0.94f               // by this point of the animation the confetti has gone
 private const val MAX_WAIT_MS = 5000L             // the details come anyway if the animation can't play
-private const val START_DELAY_MS = 250L           // lets the screen appear before the tick starts
-private const val DOCK_MS = 650
+private const val START_DELAY_MS = 120L           // lets the screen appear before the tick starts
+private const val DOCK_MS = 450
 
 private val SidePadding = 20.dp
 private val CardPeek = 32.dp                      // room at both sides, where the next card shows
 private val CardBaseHeight = 108.dp               // a swipe card without its lines...
 private val CardRowHeight = 28.dp                 // ...plus this for each line
 private val AnimationSize = 200.dp                // the tick itself is about a third of this
-private val TickSlot = 96.dp                      // the room the tick takes above the details
+private val TickSlot = 112.dp                     // the room the tick takes above the details (keeps it clear of the text)
 private val ButtonsGap = 24.dp
 private val ButtonsHeight = 56.dp
 private const val BIG_SCALE = 1.6f
@@ -226,7 +226,7 @@ fun SavedScreen(
                             summary,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(top = 8.dp)
+                                .padding(top = 16.dp)
                                 .graphicsLayer {
                                     alpha = dock.value
                                     translationY = (1f - dock.value) * 32.dp.toPx()

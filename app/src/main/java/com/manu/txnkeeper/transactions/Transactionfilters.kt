@@ -497,216 +497,216 @@ fun FilterSheet(
     // The sheet stops at 75% of the screen, so the top quarter stays visible (tap it or swipe down to close)
     val maxSheetHeight = (LocalConfiguration.current.screenHeightDp * 0.75f).dp
     ManuBottomSheet(expanded = true, onDismissRequest = onDismiss) {
-      Box(modifier = Modifier.fillMaxWidth().heightIn(max = maxSheetHeight)) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
-                // tapping empty space drops the cursor from the Min / Max boxes (chips and rows still get their taps)
-                .pointerInput(Unit) { detectTapGestures { focusManager.clearFocus() } }
-                .padding(start = 24.dp, end = 24.dp, bottom = 88.dp),   // room under the floating Done button
-            verticalArrangement = Arrangement.spacedBy(14.dp)
-        ) {
-            // ---- Title, live count, reset
-            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text("Filters", style = MaterialTheme.typography.titleLarge)
-                    if (resultCount != null) {
-                        Text(
-                            text = when {
-                                totalCount != null && resultCount != totalCount -> "$resultCount of $totalCount transactions"
-                                resultCount == 1 -> "1 transaction"
-                                else -> "$resultCount transactions"
-                            },
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = scheme.primary
-                        )
-                    }
-                }
-                ManuTextButton(
-                    onClick = {
-                        onChange(TxnFilters(newestFirst = filters.newestFirst))
-                        minText = ""
-                        maxText = ""
-                    },
-                    enabled = filters.activeCount > 0
-                ) { Text("Reset all") }
-            }
-
-            // ---- Period
-            PickerRow(
-                label = "Period",
-                value = if (filters.period == PeriodKind.ALL) "All time" else periodTitle(filters),
-                highlighted = filters.period != PeriodKind.ALL
-            ) { close ->
-                fun pick(label: String, on: Boolean, action: () -> Unit) = Triple(label, on, action)
-                listOf(
-                    pick("All time", filters.period == PeriodKind.ALL) { onChange(filters.copy(period = PeriodKind.ALL, offset = 0)) },
-                    pick("Today", filters.period == PeriodKind.DAY && filters.offset == 0) { onChange(filters.copy(period = PeriodKind.DAY, offset = 0)) },
-                    pick("Yesterday", filters.period == PeriodKind.DAY && filters.offset == -1) { onChange(filters.copy(period = PeriodKind.DAY, offset = -1)) },
-                    pick("Last 7 days", filters.period == PeriodKind.LAST7) { onChange(filters.copy(period = PeriodKind.LAST7, offset = 0)) },
-                    pick("Last 30 days", filters.period == PeriodKind.LAST30) { onChange(filters.copy(period = PeriodKind.LAST30, offset = 0)) },
-                    pick("This week", filters.period == PeriodKind.WEEK) { onChange(filters.copy(period = PeriodKind.WEEK, offset = 0)) },
-                    pick("This month", filters.period == PeriodKind.MONTH) { onChange(filters.copy(period = PeriodKind.MONTH, offset = 0)) },
-                    pick("This year", filters.period == PeriodKind.YEAR) { onChange(filters.copy(period = PeriodKind.YEAR, offset = 0)) },
-                    pick("Custom range…", filters.period == PeriodKind.CUSTOM) { rangeDialogOpen = true }
-                ).forEach { (label, on, action) ->
-                    DropdownMenuItem(
-                        text = { Text(label, fontWeight = if (on) FontWeight.SemiBold else FontWeight.Normal) },
-                        onClick = { action(); close() }
-                    )
-                }
-            }
-            PeriodNavigator(filters = filters, onChange = onChange)
-
-            // ---- Account (only when there is a choice)
-            if (accounts.size > 1) {
-                PickerRow(
-                    label = "Account",
-                    value = accounts.firstOrNull { it.id == accountId }?.name ?: "All",
-                    highlighted = accountId != null
-                ) { close ->
-                    DropdownMenuItem(text = { Text("All") }, onClick = { onAccountChange(null); close() })
-                    accounts.forEach { a ->
-                        DropdownMenuItem(
-                            text = { Text(a.name, fontWeight = if (a.id == accountId) FontWeight.SemiBold else FontWeight.Normal) },
-                            onClick = { onAccountChange(a.id); close() }
-                        )
-                    }
-                }
-            }
-
-            // ---- Payment
-            PickerRow(
-                label = "Payment",
-                value = filters.payment ?: "All",
-                highlighted = filters.payment != null
-            ) { close ->
-                // a method that is selected but no longer in the list is still shown, so it can be switched off
-                (listOf<String?>(null) + (paymentMethods + listOfNotNull(filters.payment)).distinct()).forEach { m ->
-                    DropdownMenuItem(
-                        text = { Text(m ?: "All", fontWeight = if (filters.payment == m) FontWeight.SemiBold else FontWeight.Normal) },
-                        onClick = { onChange(filters.copy(payment = m)); close() }
-                    )
-                }
-            }
-
-            // ---- Type
-            SegmentedRow(
-                labels = listOf("All", "Income", "Expense"),
-                selectedIndex = when (filters.type) { "INCOME" -> 1; "EXPENSE" -> 2; else -> 0 },
-                onSelect = { onChange(filters.copy(type = when (it) { 1 -> "INCOME"; 2 -> "EXPENSE"; else -> null })) },
-                modifier = Modifier.fillMaxWidth()
-            )
-
-            // ---- Amount
-            SectionLabel("Amount (${currencyLabel(currency)})")
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                ManuTextField(
-                    value = minText,
-                    onValueChange = {
-                        minText = it
-                        onChange(filters.copy(minAmount = it.toDoubleOrNull()))
-                    },
-                    label = { Text("Min") },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Done),
-                    modifier = Modifier.weight(1f)
-                )
-                ManuTextField(
-                    value = maxText,
-                    onValueChange = {
-                        maxText = it
-                        onChange(filters.copy(maxAmount = it.toDoubleOrNull()))
-                    },
-                    label = { Text("Max") },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Done),
-                    modifier = Modifier.weight(1f)
-                )
-            }
-            val presets = listOf(
-                Triple("<100", null as Double?, 100.0 as Double?),
-                Triple("100–500", 100.0 as Double?, 500.0 as Double?),
-                Triple("500–2k", 500.0 as Double?, 2000.0 as Double?),
-                Triple(">2k", 2000.0 as Double?, null as Double?)
-            )
-            val presetIndex = presets.indexOfFirst { it.second == filters.minAmount && it.third == filters.maxAmount }
-            SegmentedRow(
-                labels = presets.map { it.first },
-                selectedIndex = presetIndex,
-                onSelect = { i ->
-                    focusManager.clearFocus()
-                    val (_, lo, hi) = presets[i]
-                    val off = i == presetIndex          // tapping the selected one switches it off
-                    val nl = if (off) null else lo
-                    val nh = if (off) null else hi
-                    minText = nl?.let { formatAmount(it) } ?: ""
-                    maxText = nh?.let { formatAmount(it) } ?: ""
-                    onChange(filters.copy(minAmount = nl, maxAmount = nh))
-                },
-                modifier = Modifier.fillMaxWidth()
-            )
-
-            // ---- Tags: a few rows, fading out, then "Show more"
-            if (tags.isNotEmpty()) {
-                SectionLabel("Tags" + if (filters.tagIds.isNotEmpty()) " · ${filters.tagIds.size} selected" else "")
-                // chosen tags first, so they are never hidden below the fade
-                val ordered = remember(tags, filters.tagIds) { tags.sortedByDescending { it.id in filters.tagIds } }
-                val collapsible = tags.size > 6
-                val clipped = collapsible && !tagsExpanded
-                Box {
-                    FlowRow(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .then(if (clipped) Modifier.heightIn(max = TAGS_COLLAPSED_HEIGHT).clipToBounds() else Modifier),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        ordered.forEach { tag ->
-                            val on = tag.id in filters.tagIds
-                            OptionChip(tag.name, on) {
-                                onChange(filters.copy(tagIds = if (on) filters.tagIds - tag.id else filters.tagIds + tag.id))
-                            }
+        Box(modifier = Modifier.fillMaxWidth().heightIn(max = maxSheetHeight)) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    // tapping empty space drops the cursor from the Min / Max boxes (chips and rows still get their taps)
+                    .pointerInput(Unit) { detectTapGestures { focusManager.clearFocus() } }
+                    .padding(start = 24.dp, end = 24.dp, bottom = 88.dp),   // room under the floating Done button
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                // ---- Title, live count, reset
+                Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Filters", style = MaterialTheme.typography.titleLarge)
+                        if (resultCount != null) {
+                            Text(
+                                text = when {
+                                    totalCount != null && resultCount != totalCount -> "$resultCount of $totalCount transactions"
+                                    resultCount == 1 -> "1 transaction"
+                                    else -> "$resultCount transactions"
+                                },
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = scheme.primary
+                            )
                         }
                     }
-                    if (clipped) {
-                        Box(
-                            modifier = Modifier
-                                .align(Alignment.BottomCenter)
-                                .fillMaxWidth()
-                                .height(44.dp)
-                                .background(Brush.verticalGradient(listOf(Color.Transparent, scheme.surface)))
+                    ManuTextButton(
+                        onClick = {
+                            onChange(TxnFilters(newestFirst = filters.newestFirst))
+                            minText = ""
+                            maxText = ""
+                        },
+                        enabled = filters.activeCount > 0
+                    ) { Text("Reset all") }
+                }
+
+                // ---- Period
+                PickerRow(
+                    label = "Period",
+                    value = if (filters.period == PeriodKind.ALL) "All time" else periodTitle(filters),
+                    highlighted = filters.period != PeriodKind.ALL
+                ) { close ->
+                    fun pick(label: String, on: Boolean, action: () -> Unit) = Triple(label, on, action)
+                    listOf(
+                        pick("All time", filters.period == PeriodKind.ALL) { onChange(filters.copy(period = PeriodKind.ALL, offset = 0)) },
+                        pick("Today", filters.period == PeriodKind.DAY && filters.offset == 0) { onChange(filters.copy(period = PeriodKind.DAY, offset = 0)) },
+                        pick("Yesterday", filters.period == PeriodKind.DAY && filters.offset == -1) { onChange(filters.copy(period = PeriodKind.DAY, offset = -1)) },
+                        pick("Last 7 days", filters.period == PeriodKind.LAST7) { onChange(filters.copy(period = PeriodKind.LAST7, offset = 0)) },
+                        pick("Last 30 days", filters.period == PeriodKind.LAST30) { onChange(filters.copy(period = PeriodKind.LAST30, offset = 0)) },
+                        pick("This week", filters.period == PeriodKind.WEEK) { onChange(filters.copy(period = PeriodKind.WEEK, offset = 0)) },
+                        pick("This month", filters.period == PeriodKind.MONTH) { onChange(filters.copy(period = PeriodKind.MONTH, offset = 0)) },
+                        pick("This year", filters.period == PeriodKind.YEAR) { onChange(filters.copy(period = PeriodKind.YEAR, offset = 0)) },
+                        pick("Custom range…", filters.period == PeriodKind.CUSTOM) { rangeDialogOpen = true }
+                    ).forEach { (label, on, action) ->
+                        DropdownMenuItem(
+                            text = { Text(label, fontWeight = if (on) FontWeight.SemiBold else FontWeight.Normal) },
+                            onClick = { action(); close() }
                         )
                     }
                 }
-                if (collapsible) {
-                    ManuTextButton(
-                        onClick = { tagsExpanded = !tagsExpanded },
-                        modifier = Modifier.align(Alignment.CenterHorizontally)
-                    ) { Text(if (tagsExpanded) "Show less" else "Show all ${tags.size} tags") }
+                PeriodNavigator(filters = filters, onChange = onChange)
+
+                // ---- Account (only when there is a choice)
+                if (accounts.size > 1) {
+                    PickerRow(
+                        label = "Account",
+                        value = accounts.firstOrNull { it.id == accountId }?.name ?: "All",
+                        highlighted = accountId != null
+                    ) { close ->
+                        DropdownMenuItem(text = { Text("All") }, onClick = { onAccountChange(null); close() })
+                        accounts.forEach { a ->
+                            DropdownMenuItem(
+                                text = { Text(a.name, fontWeight = if (a.id == accountId) FontWeight.SemiBold else FontWeight.Normal) },
+                                onClick = { onAccountChange(a.id); close() }
+                            )
+                        }
+                    }
                 }
+
+                // ---- Payment
+                PickerRow(
+                    label = "Payment",
+                    value = filters.payment ?: "All",
+                    highlighted = filters.payment != null
+                ) { close ->
+                    // a method that is selected but no longer in the list is still shown, so it can be switched off
+                    (listOf<String?>(null) + (paymentMethods + listOfNotNull(filters.payment)).distinct()).forEach { m ->
+                        DropdownMenuItem(
+                            text = { Text(m ?: "All", fontWeight = if (filters.payment == m) FontWeight.SemiBold else FontWeight.Normal) },
+                            onClick = { onChange(filters.copy(payment = m)); close() }
+                        )
+                    }
+                }
+
+                // ---- Type
+                SegmentedRow(
+                    labels = listOf("All", "Income", "Expense"),
+                    selectedIndex = when (filters.type) { "INCOME" -> 1; "EXPENSE" -> 2; else -> 0 },
+                    onSelect = { onChange(filters.copy(type = when (it) { 1 -> "INCOME"; 2 -> "EXPENSE"; else -> null })) },
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                // ---- Amount
+                SectionLabel("Amount (${currencyLabel(currency)})")
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    ManuTextField(
+                        value = minText,
+                        onValueChange = {
+                            minText = it
+                            onChange(filters.copy(minAmount = it.toDoubleOrNull()))
+                        },
+                        label = { Text("Min") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Done),
+                        modifier = Modifier.weight(1f)
+                    )
+                    ManuTextField(
+                        value = maxText,
+                        onValueChange = {
+                            maxText = it
+                            onChange(filters.copy(maxAmount = it.toDoubleOrNull()))
+                        },
+                        label = { Text("Max") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Done),
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+                val presets = listOf(
+                    Triple("<100", null as Double?, 100.0 as Double?),
+                    Triple("100–500", 100.0 as Double?, 500.0 as Double?),
+                    Triple("500–2k", 500.0 as Double?, 2000.0 as Double?),
+                    Triple(">2k", 2000.0 as Double?, null as Double?)
+                )
+                val presetIndex = presets.indexOfFirst { it.second == filters.minAmount && it.third == filters.maxAmount }
+                SegmentedRow(
+                    labels = presets.map { it.first },
+                    selectedIndex = presetIndex,
+                    onSelect = { i ->
+                        focusManager.clearFocus()
+                        val (_, lo, hi) = presets[i]
+                        val off = i == presetIndex          // tapping the selected one switches it off
+                        val nl = if (off) null else lo
+                        val nh = if (off) null else hi
+                        minText = nl?.let { formatAmount(it) } ?: ""
+                        maxText = nh?.let { formatAmount(it) } ?: ""
+                        onChange(filters.copy(minAmount = nl, maxAmount = nh))
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                // ---- Tags: a few rows, fading out, then "Show more"
+                if (tags.isNotEmpty()) {
+                    SectionLabel("Tags" + if (filters.tagIds.isNotEmpty()) " · ${filters.tagIds.size} selected" else "")
+                    // chosen tags first, so they are never hidden below the fade
+                    val ordered = remember(tags, filters.tagIds) { tags.sortedByDescending { it.id in filters.tagIds } }
+                    val collapsible = tags.size > 6
+                    val clipped = collapsible && !tagsExpanded
+                    Box {
+                        FlowRow(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .then(if (clipped) Modifier.heightIn(max = TAGS_COLLAPSED_HEIGHT).clipToBounds() else Modifier),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            ordered.forEach { tag ->
+                                val on = tag.id in filters.tagIds
+                                OptionChip(tag.name, on) {
+                                    onChange(filters.copy(tagIds = if (on) filters.tagIds - tag.id else filters.tagIds + tag.id))
+                                }
+                            }
+                        }
+                        if (clipped) {
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.BottomCenter)
+                                    .fillMaxWidth()
+                                    .height(44.dp)
+                                    .background(Brush.verticalGradient(listOf(Color.Transparent, scheme.surface)))
+                            )
+                        }
+                    }
+                    if (collapsible) {
+                        ManuTextButton(
+                            onClick = { tagsExpanded = !tagsExpanded },
+                            modifier = Modifier.align(Alignment.CenterHorizontally)
+                        ) { Text(if (tagsExpanded) "Show less" else "Show all ${tags.size} tags") }
+                    }
+                }
+
+                // ---- Extras
+                SwitchLine("Only with receipt image", filters.withImage) { onChange(filters.copy(withImage = it)) }
+                SwitchLine("Only with bill items", filters.withItems) { onChange(filters.copy(withItems = it)) }
+
+                // ---- Sort
+                if (showSort) SegmentedRow(
+                    labels = listOf("Latest first", "Oldest first"),
+                    selectedIndex = if (filters.newestFirst) 0 else 1,
+                    onSelect = { onChange(filters.copy(newestFirst = it == 0)) },
+                    modifier = Modifier.fillMaxWidth()
+                )
+
             }
-
-            // ---- Extras
-            SwitchLine("Only with receipt image", filters.withImage) { onChange(filters.copy(withImage = it)) }
-            SwitchLine("Only with bill items", filters.withItems) { onChange(filters.copy(withItems = it)) }
-
-            // ---- Sort
-            if (showSort) SegmentedRow(
-                labels = listOf("Latest first", "Oldest first"),
-                selectedIndex = if (filters.newestFirst) 0 else 1,
-                onSelect = { onChange(filters.copy(newestFirst = it == 0)) },
-                modifier = Modifier.fillMaxWidth()
-            )
-
+            // Small floating Done button, always in reach while the filters scroll
+            ManuButton(
+                onClick = onDismiss,
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(end = 24.dp, bottom = 20.dp)
+            ) { Text("Done") }
         }
-        // Small floating Done button, always in reach while the filters scroll
-        ManuButton(
-            onClick = onDismiss,
-            modifier = Modifier
-                .align(Alignment.BottomEnd)
-                .padding(end = 24.dp, bottom = 20.dp)
-        ) { Text("Done") }
-      }
     }
 
     // ---- Custom date range

@@ -29,3 +29,4 @@ dependencyResolutionManagement {
 rootProject.name = "txnkeeper"
 include(":app")
 include(":whisperkit")
+include(":ppocr_pack")   // Play asset pack with the PaddleOCR models (downloaded on demand)

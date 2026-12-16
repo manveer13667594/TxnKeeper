@@ -132,7 +132,7 @@ class AppSettings(context: Context) {
      * Whether scanning opens the phone's own camera app (steadier pictures) instead of the in-app camera,
      * which also has the gallery button. Falls back to the in-app camera when no camera app answers.
      */
-    var useSystemCamera by mutableStateOf(prefs.getBoolean(KEY_SYSTEM_CAMERA, true))
+    var useSystemCamera by mutableStateOf(prefs.getBoolean(KEY_SYSTEM_CAMERA, false))
         private set
 
     fun updateUseSystemCamera(on: Boolean) {
@@ -164,14 +164,13 @@ class AppSettings(context: Context) {
         prefs.edit().putBoolean(KEY_FILL_FROM_IMAGE, on).apply()
     }
 
-    /** Debug builds only: whether the on-device model also reads each scan and spoken entry (see SmartExtractor). */
-    var smartExtraction by mutableStateOf(prefs.getBoolean(KEY_SMART, true))
+    /** Scan reader: true = PaddleOCR (better accuracy, slower), false = Google (faster, less accurate). */
+    var accurateScan by mutableStateOf(prefs.getBoolean(KEY_ACCURATE_SCAN, false))
         private set
 
-    fun updateSmartExtraction(on: Boolean) {
-        smartExtraction = on
-        SmartExtractor.enabled = on
-        prefs.edit().putBoolean(KEY_SMART, on).apply()
+    fun updateAccurateScan(on: Boolean) {
+        accurateScan = on
+        prefs.edit().putBoolean(KEY_ACCURATE_SCAN, on).apply()
     }
 
     /** Debug builds only: after a scan, open the "Review on image" screen (tap words to mark title, amount, date...) before the form. */
@@ -181,16 +180,6 @@ class AppSettings(context: Context) {
     fun updateReviewOnImage(on: Boolean) {
         reviewOnImage = on
         prefs.edit().putBoolean(KEY_REVIEW_ON_IMAGE, on).apply()
-    }
-
-    /** Debug builds only: fill the form with the model's reading (rules + model) instead of the normal one. */
-    var fillFormWithModel by mutableStateOf(prefs.getBoolean(KEY_FILL_WITH_MODEL, false))
-        private set
-
-    fun updateFillFormWithModel(on: Boolean) {
-        fillFormWithModel = on
-        SmartExtractor.fillWithModel = on
-        prefs.edit().putBoolean(KEY_FILL_WITH_MODEL, on).apply()
     }
 
     /**
@@ -401,11 +390,10 @@ class AppSettings(context: Context) {
         const val KEY_INCLUDE_IMAGE = "include_image_default"
         const val KEY_HIDE_DEBUG = "hide_debug_features"
         const val KEY_FILL_FROM_IMAGE = "fill_from_image_default"
-        const val KEY_SMART = "smart_extraction"
+        const val KEY_ACCURATE_SCAN = "accurate_scan"
         const val KEY_SYSTEM_CAMERA = "use_system_camera"
         const val KEY_REVIEW_ON_IMAGE = "review_on_image"
         const val KEY_SHOW_SAVED_SCREEN = "show_saved_screen"
-        const val KEY_FILL_WITH_MODEL = "fill_with_model"
         const val KEY_EXPORT_IMAGES = "export_with_images_default"
         const val KEY_DISPLAY_NAME = "display_name"
         const val KEY_TOUR_PENDING = "home_tour_pending"

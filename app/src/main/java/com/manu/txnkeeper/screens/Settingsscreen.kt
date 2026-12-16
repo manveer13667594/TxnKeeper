@@ -37,11 +37,13 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import com.manu.txnkeeper.ads.RemoveAdsCard
+import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.AttachMoney
-import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CameraAlt
+import androidx.compose.material.icons.filled.DocumentScanner
 import androidx.compose.material.icons.filled.BugReport
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
@@ -80,7 +82,6 @@ import com.manu.txnkeeper.widget.QuickActionsWidgetReceiver
 import com.manu.txnkeeper.widget.SearchBarWidgetReceiver
 import kotlinx.coroutines.launch
 import com.manu.manudesignsystem.components.ManuCard
-import com.manu.txnkeeper.ads.RemoveAdsCard
 import com.manu.manudesignsystem.components.ManuChip
 import com.manu.manudesignsystem.components.ManuDialog
 import com.manu.manudesignsystem.components.ManuOutlineButton
@@ -100,10 +101,11 @@ private enum class SettingsPage(val title: String) {
     MAIN("Settings"),
     PAYMENT("Payment methods"),
     TAGS("Tags"),
-    DEFAULTS("Defaults"),
+    DEFAULTS("App preferences"),
     DATA("Export & import"),
     DELETE("Delete data"),
-    REMOVE_ADS("Remove ads")
+    REMOVE_ADS("Remove ads"),
+    DEBUG("Debug")
 }
 
 /** Where Settings opens. From any start other than [LIST], Back closes it again. */
@@ -197,7 +199,8 @@ fun SettingsScreen(
                         onOpenTags = { page = SettingsPage.TAGS },
                         onOpenDefaults = { page = SettingsPage.DEFAULTS },
                         onOpenData = { page = SettingsPage.DATA },
-                        onOpenDelete = { page = SettingsPage.DELETE }
+                        onOpenDelete = { page = SettingsPage.DELETE },
+                        onOpenDebug = { page = SettingsPage.DEBUG }
                     )
 
                     SettingsPage.PAYMENT -> PaymentMethodsPage(
@@ -232,6 +235,9 @@ fun SettingsScreen(
 
                     // The same card as on the Settings list
                     SettingsPage.REMOVE_ADS -> RemoveAdsCard()
+
+                    // Debug builds only: every debug tool in one place
+                    SettingsPage.DEBUG -> DebugPage(settings = settings)
                 }
                 Spacer(Modifier.height(20.dp))
             }
@@ -344,7 +350,8 @@ private fun MainSettings(
     onOpenTags: () -> Unit,
     onOpenDefaults: () -> Unit,
     onOpenData: () -> Unit,
-    onOpenDelete: () -> Unit
+    onOpenDelete: () -> Unit,
+    onOpenDebug: () -> Unit
 ) {
     // Look of the app: the theme, changed right here
     SettingsCard {
@@ -398,9 +405,9 @@ private fun MainSettings(
         )
         HorizontalDivider()
         SettingsRow(
-            title = "Defaults",
+            title = "App preferences",
             icon = Icons.Default.Tune,
-            subtitle = "Your usual choices and voice options",
+            subtitle = "Defaults for new entries, receipt scanning, camera and voice",
             onClick = onOpenDefaults
         )
     }
@@ -422,27 +429,48 @@ private fun MainSettings(
         )
     }
 
-    // Debug builds only: view and share the scan / voice logs (this block is removed from release builds)
+    // Debug builds only: one row that opens the page with every debug tool (absent from release builds)
     if (BuildConfig.DEBUG) {
-        var logOpen by remember { mutableStateOf(false) }
-        if (logOpen) DebugDataDialog(onDismiss = { logOpen = false })
         SettingsCard {
-            SwitchRow(
+            SettingsRow(
+                title = "Debug",
                 icon = Icons.Default.BugReport,
-                title = "Hide debug features",
-                subtitle = "Debug build only. Hides the debug cards and logs and stops debug logging, so the app behaves like the release version.",
-                checked = settings.hideDebug,
-                onCheckedChange = { settings.updateHideDebug(it) }
+                subtitle = "Logs and test tools. Debug build only",
+                onClick = onOpenDebug
             )
-            if (DebugMode.on) {
-                HorizontalDivider()
-                SettingsRow(
-                    title = "Debug logs",
-                    icon = Icons.Default.BugReport,
-                    subtitle = "${DebugDataLog.samples.size} saved · view, share as CSV or JSON, delete",
-                    onClick = { logOpen = true }
-                )
-            }
+        }
+    }
+}
+
+/** Every debug tool, together. Only reachable in debug builds. */
+@Composable
+private fun DebugPage(settings: AppSettings) {
+    var logOpen by remember { mutableStateOf(false) }
+    if (logOpen) DebugDataDialog(onDismiss = { logOpen = false })
+    SettingsCard {
+        SwitchRow(
+            icon = Icons.Default.BugReport,
+            title = "Hide debug features",
+            subtitle = "Hides the debug cards and logs and stops debug logging, so the app behaves like the release version.",
+            checked = settings.hideDebug,
+            onCheckedChange = { settings.updateHideDebug(it) }
+        )
+        if (DebugMode.on) {
+            HorizontalDivider()
+            SettingsRow(
+                title = "Debug logs",
+                icon = Icons.Default.BugReport,
+                subtitle = "${DebugDataLog.samples.size} saved · view, share as CSV or JSON, delete",
+                onClick = { logOpen = true }
+            )
+            HorizontalDivider()
+            SwitchRow(
+                icon = Icons.Default.Image,
+                title = "Review on image",
+                subtitle = "After a scan, tap the words on the photo to mark title, amount, date... before the form opens",
+                checked = settings.reviewOnImage,
+                onCheckedChange = { settings.updateReviewOnImage(it) }
+            )
         }
     }
 }
@@ -729,8 +757,12 @@ private fun DefaultsPage(
     settings: AppSettings,
     accounts: List<AccountSummary>
 ) {
+    val context = LocalContext.current
+    val modelState by PaddleModels.state.collectAsState()
+    // Re-check on every visit: the files may already be there from an earlier download
+    LaunchedEffect(settings.accurateScan) { if (settings.accurateScan) PaddleModels.ensure(context) }
     Text(
-        text = "Used for new entries. You can change them anytime.",
+        text = "Defaults for new entries, receipt scanning, the camera and voice entry. You can change them anytime.",
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant
     )
@@ -788,7 +820,7 @@ private fun DefaultsPage(
     DefaultsSection(
         title = "Currency",
         icon = Icons.Default.AttachMoney,
-        caption = "Starts new accounts and settles a bare \$ or ¥ in scans and voice. " +
+        caption = "Used for new accounts, and when a scan or recording shows just \$ or ¥. " +
                 "A currency named in the text always wins; each account keeps its own."
     ) {
         FlowRow(
@@ -866,7 +898,7 @@ private fun DefaultsPage(
         SwitchRow(
             icon = Icons.Default.CameraAlt,
             title = "Use phone's camera app",
-            subtitle = "Steadier photos. Off: the in-app camera, which also has a gallery button",
+            subtitle = "On: steadier photos. Off: the in-app camera, which also has a gallery button",
             checked = settings.useSystemCamera,
             onCheckedChange = { settings.updateUseSystemCamera(it) }
         )
@@ -878,40 +910,32 @@ private fun DefaultsPage(
             checked = settings.fillFromImageByDefault,
             onCheckedChange = { settings.updateFillFromImageByDefault(it) }
         )
-        if (DebugMode.on) {
-            HorizontalDivider()
-            SwitchRow(
-                icon = Icons.Default.Image,
-                title = "DEBUG · Review on image",
-                subtitle = "After a scan, tap the words on the photo to mark title, amount, date... before the form opens",
-                checked = settings.reviewOnImage,
-                onCheckedChange = { settings.updateReviewOnImage(it) }
-            )
-            HorizontalDivider()
-            SwitchRow(
-                icon = Icons.Default.AutoAwesome,
-                title = "DEBUG · Run the model",
-                subtitle = "Also reads each scan and voice entry with the on-device model, to compare with the normal parsers",
-                checked = settings.smartExtraction,
-                onCheckedChange = { settings.updateSmartExtraction(it) }
-            )
-            HorizontalDivider()
-            SwitchRow(
-                icon = Icons.Default.AutoAwesome,
-                title = "DEBUG · Fill form with model",
-                subtitle = "Off: the form gets the normal reading (the debug card can still fill either)",
-                checked = settings.fillFormWithModel,
-                onCheckedChange = { settings.updateFillFormWithModel(it) }
-            )
-        }
+        HorizontalDivider()
+        SwitchRow(
+            icon = Icons.Default.DocumentScanner,
+            title = "Better accuracy",
+            subtitle = if (!settings.accurateScan) "Off: reads receipts faster, with less accuracy"
+            else when (val model = modelState) {
+                is PaddleModelState.Ready -> "On: reads receipts more accurately, but takes a little longer"
+                is PaddleModelState.Downloading -> "On: downloading the reader… ${model.percent}%. Until then scans use the faster reader"
+                is PaddleModelState.Failed -> "On, but the download failed. Scans use the faster reader. Turn off and on to retry"
+                PaddleModelState.Missing -> "On: the reader downloads once (about 31 MB), then reads more accurately"
+            },
+            checked = settings.accurateScan,
+            onCheckedChange = {
+                settings.updateAccurateScan(it)
+                if (it) PaddleModels.ensure(context)
+            }
+        )
     }
 
     // ---- Voice entry
     SettingsCard {
         SwitchRow(
             icon = Icons.Default.Mic,
-            title = "Fast voice entry",
-            subtitle = if (WhisperKit.isSupported) "Get voice results quicker" else "Needed for voice on this phone",
+            title = "Online voice recognition",
+            subtitle = if (WhisperKit.isSupported) "On: quick results using Google's speech recognition, needs internet"
+            else "Needed for voice on this phone",
             checked = settings.fastVoice,
             onCheckedChange = { settings.updateFastVoice(it) }
         )
@@ -920,8 +944,8 @@ private fun DefaultsPage(
             HorizontalDivider()
             SwitchRow(
                 icon = Icons.Default.Mic,
-                title = "Double-check voice",
-                subtitle = "Choose the right one if results differ",
+                title = "Offline voice (Whisper)",
+                subtitle = "On: also listens on your phone and lets you pick the better wording if results differ",
                 checked = settings.doubleCheckVoice,
                 onCheckedChange = { settings.updateDoubleCheckVoice(it) }
             )

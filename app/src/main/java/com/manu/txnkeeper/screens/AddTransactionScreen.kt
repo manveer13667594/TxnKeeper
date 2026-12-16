@@ -535,7 +535,7 @@ fun AddTransactionScreen(
     fun readImage(name: String) {
         val file = ReceiptStore.file(context, name) ?: return
         form.notice = "Reading the image…"
-        ocr.run(android.net.Uri.fromFile(file))
+        ocr.run(android.net.Uri.fromFile(file), settings.accurateScan)
     }
     LaunchedEffect(Unit) {
         snapshotFlow { ocr.outcome }.collect { outcome ->
@@ -1075,7 +1075,7 @@ fun AddTransactionScreen(
 
                     // Debug builds only: what the scan or voice found and where it went (nothing in release).
                     // Down here, so they appearing never pushes the form around.
-                    DebugInsightsCard(onFill = { form.fill(it, "Filled from the debug card. Check the form, then save.") })
+                    DebugInsightsCard()
                     if (DebugMode.on) GoogleLiveCard()
 
                     // Room at the bottom so the floating buttons never cover the Save button

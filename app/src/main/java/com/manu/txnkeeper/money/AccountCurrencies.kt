@@ -8,8 +8,8 @@ import com.manu.txnkeeper.data.local.AccountSummary
  *
  * Wherever the app shows a total (balance, income, expense, a chart), it shows it for ONE currency.
  * When the accounts in view all share a currency nothing changes for the user. When they do not
- * ("All accounts" with a rupee and a dollar account) the screen picks one currency for its numbers,
- * says which, and lets the user switch.
+ * ("All accounts" with a rupee and a dollar account) the home card lists each currency on its own row,
+ * and the screens with charts show one currency at a time and let the user switch.
  *
  * Pure Kotlin (no Android code), so it is unit-tested: see AccountCurrenciesTest.
  */

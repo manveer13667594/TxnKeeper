@@ -1,5 +1,6 @@
 package com.manu.txnkeeper
 
+import androidx.compose.ui.draw.alpha
 import com.manu.txnkeeper.ads.AdBanner
 import com.manu.txnkeeper.ads.AdFreePass
 import com.manu.txnkeeper.ads.bleed
@@ -123,7 +124,9 @@ import java.util.Locale
 data class StatsRequest(
     val filters: TxnFilters,
     val search: String,
-    val accountId: Long?
+    val accountId: Long?,
+    /** The currency to open on, when accounts use several (null = the first one). */
+    val currency: String? = null
 )
 
 // Saving the open Stats page across a screen rotation (the request and its filters are plain values)
@@ -152,10 +155,10 @@ private val FiltersSaver: Saver<TxnFilters, java.io.Serializable> = Saver(
 )
 
 internal val StatsRequestSaver: Saver<StatsRequest, java.io.Serializable> = Saver(
-    save = { arrayListOf<Any?>(it.filters.toSaveList(), it.search, it.accountId) },
+    save = { arrayListOf<Any?>(it.filters.toSaveList(), it.search, it.accountId, it.currency) },
     restore = {
         val l = it as List<*>
-        StatsRequest(filtersFromSaveList(l[0] as List<*>), l[1] as String, l[2] as Long?)
+        StatsRequest(filtersFromSaveList(l[0] as List<*>), l[1] as String, l[2] as Long?, l[3] as String?)
     }
 )
 
@@ -202,9 +205,9 @@ fun StatsScreen(
     val search = request.search
 
     // Money of different currencies is never added together: with "All" and several currencies in use,
-    // every number and chart on this page covers ONE currency, and the switch below changes it.
+    // every chart on this page covers ONE currency. A line in the top card shows every currency's balance and picks the one.
     val money = remember(accounts) { AccountCurrencies(accounts) }
-    var pickedCurrency by rememberSaveable { mutableStateOf<String?>(null) }
+    var pickedCurrency by rememberSaveable(request) { mutableStateOf(request.currency) }
     val currency = money.scope(accountId, pickedCurrency)
     val scoped = accountId == null && money.isMixed
 
@@ -327,19 +330,41 @@ fun StatsScreen(
                     .fillMaxWidth()
                     .height(240.dp))
             } else {
-                if (scoped) {
-                    // Several currencies in use: say which one this page shows, and let the user switch
-                    Text(
-                        text = "Showing $currency accounts only · tap to switch to ${money.next(currency)}",
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier
-                            .clickable { pickedCurrency = money.next(currency) }
-                            .padding(vertical = 8.dp)
-                    )
+                val w = windowSeries ?: s
+                val sel = selected
+                val shownBalance = sel?.balancePaise ?: if (anchored) s.endPaise else s.netPaise
+                val cardLabel = when {
+                    sel != null -> {
+                        val t = sel.txn
+                        (if (anchored) "Balance after" else "Net after") +
+                                " · ${t.title.ifBlank { "transaction" }} · ${formatDateLong(t.dateTime)}, ${formatTime(t.dateTime)}"
+                    }
+                    !anchored -> "Net change · filtered transactions"
+                    title.equals("All", ignoreCase = true) ->
+                        if (money.isMixed) "Total balance · ${Currencies.clean(currency)}" else "Total balance"
+                    else -> "Balance · $title"
                 }
-                SummaryCard(s, windowSeries ?: s, previous, windowLabel, anchored, title, selected)
+                val incomeChange = change(w.incomePaise, previous?.first, upIsGood = true)
+                val expenseChange = change(w.expensePaise, previous?.second, upIsGood = false)
+                BalanceCard(
+                    label = cardLabel,
+                    balance = shownBalance,
+                    currency = currency,
+                    income = w.incomePaise,
+                    expense = w.expensePaise,
+                    trend = if (w.points.isEmpty()) emptyList() else listOf(w.startPaise) + w.points.map { it.balancePaise },
+                    trendLabel = windowLabel,
+                    signedBalance = !anchored,
+                    incomeChange = incomeChange?.let { CardChange(it.text, it.color) },
+                    expenseChange = expenseChange?.let { CardChange(it.text, it.color) },
+                    currencyBalances = if (scoped) money.balancesByCurrency() else emptyMap(),
+                    // Only when the big number really is these accounts' total; faded while a chart point is touched
+                    accountParts = if (anchored && accountId == null && accounts.size > 1) {
+                        accounts.filter { money.of(it.id) == currency }.map { it.name to it.balancePaise }
+                    } else emptyList(),
+                    accountsAlpha = if (sel == null) 1f else 0.35f,
+                    onPickCurrency = { pickedCurrency = it }
+                )
 
                 if (s.isEmpty) {
                     Box(
@@ -490,125 +515,6 @@ fun StatsScreen(
     }
 }
 
-@Composable
-private fun SummaryCard(
-    series: ChartSeries,
-    window: ChartSeries,
-    previous: Pair<Long, Long>?,
-    windowLabel: String,
-    anchored: Boolean,
-    title: String,
-    selected: ChartPoint?
-) {
-    val currency = LocalMoneyCurrency.current
-    // Touching a point on the chart shows the balance right after that transaction
-    val value = selected?.balancePaise ?: if (anchored) series.endPaise else series.netPaise
-    val label = when {
-        selected != null -> {
-            val t = selected.txn
-            (if (anchored) "Balance after" else "Net after") +
-                    " · ${t.title.ifBlank { "transaction" }} · ${formatDateLong(t.dateTime)}, ${formatTime(t.dateTime)}"
-        }
-        !anchored -> "Net change · filtered transactions"
-        title.equals("All", ignoreCase = true) -> "Balance"
-        else -> "Balance · $title"
-    }
-    val scheme = MaterialTheme.colorScheme
-    val shape = RoundedCornerShape(24.dp)
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            // A clean surface lifted off the page by a soft shadow, like the transaction cards below it
-            .shadow(4.dp, shape, ambientColor = Color.Black.copy(alpha = 0.25f), spotColor = Color.Black.copy(alpha = 0.25f))
-            .clip(shape)
-            .background(scheme.surface)
-            .border(1.dp, scheme.onSurface.copy(alpha = 0.06f), shape)
-            .padding(horizontal = 14.dp, vertical = 12.dp)
-    ) {
-        Column {
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelMedium,
-                color = scheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            // Balance on the left, what the window added or took on the right: one line instead of two
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    text = if (anchored) formatBalance(value, currency) else formatSignedMoney(value, currency),
-                    style = MaterialTheme.typography.headlineSmall,
-                    fontWeight = FontWeight.Bold,
-                    color = if (value < 0) ExpenseColor else scheme.onSurface,
-                    maxLines = 1,
-                    modifier = Modifier.weight(1f)
-                )
-                if (selected == null) {
-                    Text(
-                        text = "${formatSignedMoney(window.netPaise, currency)} · $windowLabel",
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        color = if (window.netPaise >= 0) IncomeColor else ExpenseColor,
-                        maxLines = 1
-                    )
-                }
-            }
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 8.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                SummaryPill("Income", formatMoney(window.incomePaise, currency), IncomeColor, Icons.Default.ArrowDownward, change(window.incomePaise, previous?.first, upIsGood = true), Modifier.weight(1f))
-                SummaryPill("Expense", formatMoney(window.expensePaise, currency), ExpenseColor, Icons.Default.ArrowUpward, change(window.expensePaise, previous?.second, upIsGood = false), Modifier.weight(1f))
-            }
-        }
-    }
-}
-
-@Composable
-private fun SummaryPill(
-    label: String,
-    value: String,
-    color: Color,
-    icon: ImageVector,
-    change: PillChange?,
-    modifier: Modifier = Modifier
-) {
-    Column(
-        modifier = modifier
-            .clip(RoundedCornerShape(16.dp))
-            .background(color.copy(alpha = 0.11f))
-            .padding(horizontal = 10.dp, vertical = 6.dp)
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Icon(icon, contentDescription = null, tint = color, modifier = Modifier.size(14.dp))
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(start = 4.dp),
-                maxLines = 1
-            )
-        }
-        Text(
-            text = value,
-            style = MaterialTheme.typography.titleSmall,
-            fontWeight = FontWeight.Bold,
-            color = color,
-            maxLines = 1,
-            modifier = Modifier.padding(top = 3.dp)
-        )
-        // "vs the window before": a small coloured arrow and percent, or a quiet placeholder
-        Text(
-            text = change?.text ?: "no earlier data",
-            style = MaterialTheme.typography.labelSmall,
-            color = change?.color ?: MaterialTheme.colorScheme.onSurfaceVariant,
-            maxLines = 1
-        )
-    }
-}
-
 private class PillChange(val text: String, val color: Color)
 
 /** "▲ 12% vs before" for [now] against [before]; green when it moved the good way (more income, less expense). */
@@ -616,10 +522,10 @@ private class PillChange(val text: String, val color: Color)
 private fun change(now: Long, before: Long?, upIsGood: Boolean): PillChange? {
     if (before == null || before <= 0L) return null
     val pct = ((now - before) * 100.0 / before).let { Math.round(it).toInt() }
-    if (pct == 0) return PillChange("same as before", Color.Gray)
+    if (pct == 0) return PillChange("same", Color.Gray)
     val up = pct > 0
     return PillChange(
-        text = "${if (up) "▲" else "▼"} ${kotlin.math.abs(pct)}% vs before",
+        text = "${if (up) "▲" else "▼"}${kotlin.math.abs(pct)}%",
         color = if (up == upIsGood) IncomeColor else ExpenseColor
     )
 }

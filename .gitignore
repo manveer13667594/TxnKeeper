@@ -22,3 +22,7 @@ keystore.properties
 # Signed builds
 /app/release/
 /tools/
+
+app/release/
+*.apk
+*.onnx

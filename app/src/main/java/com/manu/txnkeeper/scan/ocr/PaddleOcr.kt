@@ -32,7 +32,7 @@ class PaddleResult(
 
 /**
  * Reads text from a picture with PaddleOCR (PP-OCRv6 small, or v5: detection + recognition as ONNX models).
- * The three files go into app/src/main/assets/ppocr/:
+ * The three files are in the Play asset pack ppocr_pack/src/main/assets/ppocr/ (downloaded by PaddleModels):
  *     det.onnx   (the detection model's inference.onnx)
  *     rec.onnx   (the recognition model's inference.onnx)
  *     dict.txt   (one character per line, from the recognition model's inference.yml)
@@ -57,28 +57,34 @@ object PaddleOcr {
     private val detMean = floatArrayOf(0.485f, 0.456f, 0.406f)
     private val detStd = floatArrayOf(0.229f, 0.224f, 0.225f)
 
-    /** True when the three model files are in the app. */
-    fun hasModels(context: Context): Boolean = try {
-        loaded != null || context.applicationContext.assets.list("ppocr")?.toSet().orEmpty()
-            .containsAll(listOf("det.onnx", "rec.onnx", "dict.txt"))
-    } catch (e: Throwable) {
-        false
-    }
+    /** True when the three model files are here (downloaded from Google Play, or in assets for development). */
+    fun hasModels(context: Context): Boolean = loaded != null || PaddleModels.isReady(context)
 
     private fun load(context: Context): Loaded? {
         loaded?.let { return it }
         return try {
-            val assets = context.applicationContext.assets
-            val files = assets.list("ppocr")?.toSet().orEmpty()
-            if (!files.containsAll(listOf("det.onnx", "rec.onnx", "dict.txt"))) {
-                lastError = "PaddleOCR files not found in assets/ppocr (need det.onnx, rec.onnx, dict.txt)"
-                return null
-            }
+            val app = context.applicationContext
             val env = OrtEnvironment.getEnvironment()
             val opts = OrtSession.SessionOptions().apply { setIntraOpNumThreads(4) }
-            val det = env.createSession(assets.open("ppocr/det.onnx").use { it.readBytes() }, opts)
-            val rec = env.createSession(assets.open("ppocr/rec.onnx").use { it.readBytes() }, opts)
-            val dict = assets.open("ppocr/dict.txt").bufferedReader().readLines().filter { it.isNotEmpty() }
+            val dir = PaddleModels.packDir(app)
+            val det: OrtSession
+            val rec: OrtSession
+            val dict: List<String>
+            if (dir != null) {
+                // Downloaded from Google Play
+                det = env.createSession(java.io.File(dir, "det.onnx").absolutePath, opts)
+                rec = env.createSession(java.io.File(dir, "rec.onnx").absolutePath, opts)
+                dict = java.io.File(dir, "dict.txt").readLines().filter { it.isNotEmpty() }
+            } else if (PaddleModels.inAssets(app)) {
+                // Development builds that still carry the files in assets/ppocr
+                val assets = app.assets
+                det = env.createSession(assets.open("ppocr_pack/src/main/assets/ppocr/det.onnx").use { it.readBytes() }, opts)
+                rec = env.createSession(assets.open("ppocr_pack/src/main/assets/ppocr/rec.onnx").use { it.readBytes() }, opts)
+                dict = assets.open("ppocr_pack/src/main/assets/ppocr/dict.txt").bufferedReader().readLines().filter { it.isNotEmpty() }
+            } else {
+                lastError = "PaddleOCR models are not downloaded yet"
+                return null
+            }
             Loaded(env, det, rec, dict).also { loaded = it; lastError = null }
         } catch (e: Throwable) {
             lastError = "PaddleOCR could not start: ${e.javaClass.simpleName} ${e.message}"

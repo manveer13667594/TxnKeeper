@@ -188,8 +188,8 @@ fun AboutScreen(
                 Text(
                     text = "Your transactions and receipt images are saved on your phone. So are your name and " +
                             "the days you opened the app, used for your streak.\n\n" +
-                            "Voice entry needs a one-time download. Fast voice entry may send audio online " +
-                            "through your phone's speech service. You can turn it off in Settings, then Defaults.\n\n" +
+                            "Voice entry needs a one-time download. Online voice recognition may send audio online " +
+                            "through your phone's speech service. You can turn it off in Settings, then App preferences.\n\n" +
                             "The app shows ads from Google AdMob, which collects some device and usage data. " +
                             "TxnKeeper does not pass your transactions or receipt images to it.",
                     style = MaterialTheme.typography.bodyMedium
