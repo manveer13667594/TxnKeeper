@@ -102,6 +102,13 @@ android {
     }
     // The PaddleOCR models are not in the app: Google Play delivers them when "Better accuracy" is first used
     assetPacks += listOf(":ppocr_pack")
+    // Debug builds run from Android Studio are not a Play install, so Play cannot deliver the pack to them.
+    // They read the same files straight from the pack folder instead (release builds never include this).
+    sourceSets {
+        getByName("debug") {
+            assets.srcDir("../ppocr_pack/src/main/assets")
+        }
+    }
     buildFeatures {
         compose = true
         buildConfig = true   // lets debug-only code check BuildConfig.DEBUG

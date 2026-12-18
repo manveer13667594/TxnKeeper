@@ -28,7 +28,9 @@ sealed interface PaddleModelState {
  */
 object PaddleModels {
     const val PACK = "ppocr_pack"
-    private const val DIR = "ppocr_pack/src/main/assets/ppocr"
+    // Inside a pack, and inside the app's assets once a pack is fused into it, the files sit at "ppocr/...".
+    // (ppocr_pack/src/main/assets/ is the folder in the project; it is not part of the path on the phone.)
+    const val DIR = "ppocr"
 
     private val _state = MutableStateFlow<PaddleModelState>(PaddleModelState.Missing)
     val state: StateFlow<PaddleModelState> = _state

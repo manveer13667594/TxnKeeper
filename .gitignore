@@ -26,3 +26,7 @@ keystore.properties
 app/release/
 *.apk
 *.onnx
+
+# Build output of every module (ppocr_pack/build was committed by mistake)
+build/
+

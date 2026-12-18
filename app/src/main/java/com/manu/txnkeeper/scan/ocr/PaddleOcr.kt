@@ -76,11 +76,11 @@ object PaddleOcr {
                 rec = env.createSession(java.io.File(dir, "rec.onnx").absolutePath, opts)
                 dict = java.io.File(dir, "dict.txt").readLines().filter { it.isNotEmpty() }
             } else if (PaddleModels.inAssets(app)) {
-                // Development builds that still carry the files in assets/ppocr
+                // Builds where the pack is fused into the app (run from Android Studio, or install-time delivery)
                 val assets = app.assets
-                det = env.createSession(assets.open("ppocr_pack/src/main/assets/ppocr/det.onnx").use { it.readBytes() }, opts)
-                rec = env.createSession(assets.open("ppocr_pack/src/main/assets/ppocr/rec.onnx").use { it.readBytes() }, opts)
-                dict = assets.open("ppocr_pack/src/main/assets/ppocr/dict.txt").bufferedReader().readLines().filter { it.isNotEmpty() }
+                det = env.createSession(assets.open("${PaddleModels.DIR}/det.onnx").use { it.readBytes() }, opts)
+                rec = env.createSession(assets.open("${PaddleModels.DIR}/rec.onnx").use { it.readBytes() }, opts)
+                dict = assets.open("${PaddleModels.DIR}/dict.txt").bufferedReader().readLines().filter { it.isNotEmpty() }
             } else {
                 lastError = "PaddleOCR models are not downloaded yet"
                 return null
